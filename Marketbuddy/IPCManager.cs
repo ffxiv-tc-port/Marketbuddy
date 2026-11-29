@@ -240,6 +240,33 @@ namespace Marketbuddy
             }
         }
 
+        /// <summary>AR 角色收尾期間專用的「帶角色回自己的房子」:1 出發、-1 沒有房子、0 其他原因拒絕(原因在 AR 的 log)。
+        /// null＝問不到(AR 沒載入、舊版沒有這個端點或型別對不上)。</summary>
+        internal static int? TryStartAutoRetainerPostprocessHomeReturn()
+        {
+            try
+            {
+                return Svc.PluginInterface.GetIpcSubscriber<int>("AutoRetainer.PluginState.StartPostprocessHomeReturn").InvokeFunc();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        /// <summary>上一次回房的狀態:0 沒開始過、1 移動中、2 已在屋內或工坊、3 放棄。null＝問不到。</summary>
+        internal static int? GetAutoRetainerPostprocessHomeReturnState()
+        {
+            try
+            {
+                return Svc.PluginInterface.GetIpcSubscriber<int>("AutoRetainer.PluginState.GetPostprocessHomeReturnState").InvokeFunc();
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
         /// <summary>
         /// True when AutoRetainer is currently suppressed (by us or anybody
         /// else). AutoRetainer absent: false.

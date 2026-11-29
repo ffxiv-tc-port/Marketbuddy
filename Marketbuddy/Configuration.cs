@@ -287,6 +287,9 @@ namespace Marketbuddy
         /// <summary>多角色重掛:在公會工坊裡鈴在 20 米內卻搆不到時，請 AutoRetainer 走過去再開鈴。預設關(照舊等滿逾時跳過)。</summary>
         public bool MultiCharTourApproachWorkshopBell = false;
 
+        /// <summary>多角色重掛:身邊完全沒有傳喚鈴時，請 AutoRetainer 把角色帶回自己的公會房屋或個人房屋(每次傳送約 250 Gil)。預設關(照舊跳過)。</summary>
+        public bool MultiCharTourReturnHomeWhenNoBell = false;
+
         /// <summary>
         /// 多角色重掛每一角的模式：true＝先背包上架（只上預先勾選命中的）再重掛，false＝只重掛。<b>預設 false</b>（既有行為）。
         /// 🔴 只是武裝時讀的選擇；武裝本身照舊不存檔、每輪手動。背包段不賣給商店。

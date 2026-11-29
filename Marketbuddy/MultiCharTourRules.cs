@@ -93,4 +93,62 @@ namespace Marketbuddy
             return menuHookAvailable ? BagModeArmBlock.None : BagModeArmBlock.MenuHookUnavailable;
         }
     }
+
+    /// <summary>請 AutoRetainer 回房的那一次呼叫的結果。</summary>
+    internal enum HomeReturnAsk
+    {
+        Started,
+        NoHouse,
+        Refused,
+
+        /// <summary>問不到（AR 沒載入或舊版沒有端點）。</summary>
+        Unavailable,
+    }
+
+    /// <summary>回房途中每次輪詢的判定。</summary>
+    internal enum HomeReturnWait
+    {
+        Waiting,
+        Arrived,
+        GaveUp,
+        TimedOut,
+
+        /// <summary>問不到狀態（AR 中途卸載）。</summary>
+        Lost,
+    }
+
+    /// <summary>
+    /// 多角色重掛「身邊沒有傳喚鈴時請 AR 帶回房子」的判斷。
+    /// 契約：每角最多問一次；只有 AR 明說「到了」才回去找鈴，其餘一律照舊跳過這一角。
+    /// </summary>
+    internal static class HomeReturnRules
+    {
+        /// <summary>AR 端承諾不改號的值。</summary>
+        internal const int StartAccepted = 1;
+        internal const int StartNoHouse = -1;
+        internal const int StateRunning = 1;
+        internal const int StateArrived = 2;
+
+        /// <summary>比 AR 自己的 8 分鐘上限寬，AR 先放棄時這裡會看到「放棄」而不是逾時。</summary>
+        internal static readonly System.TimeSpan WaitCap = System.TimeSpan.FromMinutes(10);
+
+        internal static bool ShouldAsk(bool settingOn, bool alreadyAskedThisLeg) => settingOn && !alreadyAskedThisLeg;
+
+        internal static HomeReturnAsk ClassifyStart(int? result) => result switch
+        {
+            null => HomeReturnAsk.Unavailable,
+            StartAccepted => HomeReturnAsk.Started,
+            StartNoHouse => HomeReturnAsk.NoHouse,
+            _ => HomeReturnAsk.Refused,
+        };
+
+        internal static HomeReturnWait ClassifyState(int? state, System.TimeSpan elapsed)
+        {
+            if (state == StateArrived)
+                return HomeReturnWait.Arrived;
+            if (state == StateRunning)
+                return elapsed > WaitCap ? HomeReturnWait.TimedOut : HomeReturnWait.Waiting;
+            return state == null ? HomeReturnWait.Lost : HomeReturnWait.GaveUp;
+        }
+    }
 }

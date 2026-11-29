@@ -34,7 +34,8 @@ namespace Marketbuddy;
 /// 所以它不會來搶。⇒ 這裡<b>刻意不呼叫</b> <c>AutoRetainer.SetSuppressed</c>：那是給
 /// 「使用者手動觸發、AR 不知情」的情境用的，在 AR 明明就在等我們的時候多按一個全域旗標，
 /// 只會多出一條「忘記放開就永久癱瘓 AR」的失敗路徑。</para>
-/// <para>🔴 <b>零自動走位。</b>接手當下鈴不在互動距離內就直接跳過這個角色，不做任何導航、不移動角色。</para>
+/// <para>🔴 <b>本外掛自己零走位。</b>接手當下鈴不在互動距離內就跳過這個角色；例外只有兩個預設關的開關
+/// （工坊裡請 AR 走到鈴邊、沒有鈴時請 AR 回房），移動全由 AR 做。</para>
 /// </remarks>
 internal sealed unsafe class MultiCharacterTour : IDisposable
 {
@@ -162,6 +163,15 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
 
     /// <summary>AR 走路結束但沒說「到了」:重新找一次鈴,仍搆不到就直接跳過,不再等滿開鈴逾時。</summary>
     private bool skipIfStillOutOfReach;
+
+    /// <summary>這一角已經請過 AR 回房(每角最多一次,見 <see cref="HomeReturnRules"/>)。</summary>
+    private bool homeReturnRequested;
+
+    /// <summary>AR 正在帶角色回房;這段期間不找鈴、不套開鈴逾時。</summary>
+    private bool homeReturnInFlight;
+
+    private DateTime homeReturnStartedAt = DateTime.MinValue;
+    private DateTime lastHomeReturnPoll = DateTime.MinValue;
 
     /// <summary>上一次掃描看到的最近傳喚鈴距離(不論搆不搆得到);沒看到鈴是 -1。</summary>
     private float lastNearestBellDistance = -1f;
@@ -460,6 +470,8 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
 
         armed = false;
         Log.Information($"[MultiCharacterTour] 解除武裝：{reason}。");
+        if (homeReturnInFlight)
+            Log.Information($"[MultiCharacterTour] {CurrentCharacterName}：回房途中停止；交還控制權後 AutoRetainer 會中止回房。");
         ChatGui.Print("[Marketbuddy] Multi-character relisting stopped: ??".Loc(reason));
 
         if (phase == Phase.Touring && tour.IsRunning)
@@ -578,6 +590,8 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
         approachInFlight = false;
         approachViaPostprocessEndpoint = false;
         skipIfStillOutOfReach = false;
+        homeReturnRequested = false;
+        homeReturnInFlight = false;
         lastNearestBellDistance = -1f;
         EnterPhase(Phase.OpeningBell);
     }
@@ -697,6 +711,12 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
             return;
         }
 
+        if (homeReturnInFlight)
+        {
+            TickHomeReturn();
+            return;
+        }
+
         var timeoutSeconds = approachInFlight ? ApproachWalkCapSeconds : OpenBellTimeoutSeconds;
         var timeoutSince = approachInFlight ? approachStartedAt : phaseStartedAt;
         if (DateTime.UtcNow - timeoutSince > TimeSpan.FromSeconds(timeoutSeconds))
@@ -781,11 +801,78 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
             : DateTime.UtcNow - lastTerritoryChangeAt;
         if (bellGate.Observe(scan, sinceZoneChange))
         {
+            if (TryRequestHomeReturn())
+                return;
             legOutcome = LegOutcome.Skipped;
             legReason = "no summoning bell in this area".Loc();
             Log.Information($"[MultiCharacterTour] {CurrentCharacterName}：連續 {BellAbsenceGate.RequiredAbsentScans} 次（約每秒一次）物件表裡都沒有傳喚鈴（區域 {ClientState.TerritoryType}），不等滿 {OpenBellTimeoutSeconds} 秒，直接跳過。");
             EnterPhase(Phase.Closing);
         }
+    }
+
+    /// <summary>
+    /// 確定這一區沒有鈴時，照設定請 AR 帶角色回房。true＝AR 出發了，呼叫端不要跳過。
+    /// 本外掛自己仍然不走位、不傳送、不按任何視窗；回房全程由 AR（與它叫的 Lifestream）做。
+    /// </summary>
+    private bool TryRequestHomeReturn()
+    {
+        if (!HomeReturnRules.ShouldAsk(Configuration.GetOrLoad().MultiCharTourReturnHomeWhenNoBell, homeReturnRequested))
+            return false;
+        homeReturnRequested = true;
+
+        var result = IPCManager.TryStartAutoRetainerPostprocessHomeReturn();
+        switch (HomeReturnRules.ClassifyStart(result))
+        {
+            case HomeReturnAsk.Started:
+                homeReturnInFlight = true;
+                homeReturnStartedAt = DateTime.UtcNow;
+                lastHomeReturnPoll = DateTime.UtcNow;
+                Log.Information($"[MultiCharacterTour] {CurrentCharacterName}：區域 {ClientState.TerritoryType} 沒有傳喚鈴，AutoRetainer 接下回房（傳送約 250 Gil），最多等 {HomeReturnRules.WaitCap.TotalMinutes:F0} 分鐘。");
+                return true;
+            case HomeReturnAsk.NoHouse:
+                Log.Information($"[MultiCharacterTour] {CurrentCharacterName}：區域 {ClientState.TerritoryType} 沒有傳喚鈴，AutoRetainer 說這個角色沒有房子，照舊跳過。");
+                return false;
+            case HomeReturnAsk.Refused:
+                Log.Information($"[MultiCharacterTour] {CurrentCharacterName}：區域 {ClientState.TerritoryType} 沒有傳喚鈴，AutoRetainer 拒絕回房（原因見 AutoRetainer 的 [PostprocessHomeReturn] 那行），照舊跳過。");
+                return false;
+            default:
+                Log.Information($"[MultiCharacterTour] {CurrentCharacterName}：區域 {ClientState.TerritoryType} 沒有傳喚鈴，問不到 AutoRetainer 的回房端點（沒載入或版本太舊），照舊跳過。");
+                return false;
+        }
+    }
+
+    /// <summary>回房途中：每半秒問一次 AR；到了就重新找鈴（之後搆不到的工坊鈴照舊交給走鈴選項），其餘跳過。</summary>
+    private void TickHomeReturn()
+    {
+        var now = DateTime.UtcNow;
+        if (now - lastHomeReturnPoll < TimeSpan.FromMilliseconds(500))
+            return;
+        lastHomeReturnPoll = now;
+
+        var state = IPCManager.GetAutoRetainerPostprocessHomeReturnState();
+        var verdict = HomeReturnRules.ClassifyState(state, now - homeReturnStartedAt);
+        if (verdict == HomeReturnWait.Waiting)
+            return;
+
+        homeReturnInFlight = false;
+        if (verdict == HomeReturnWait.Arrived)
+        {
+            phaseStartedAt = now;
+            lastBellInteract = DateTime.MinValue;
+            bellGate.Reset();
+            Log.Information($"[MultiCharacterTour] {CurrentCharacterName}：AutoRetainer 已把角色帶回房子（區域 {ClientState.TerritoryType}，花了 {(now - homeReturnStartedAt).TotalSeconds:F0} 秒），重新找鈴。");
+            return;
+        }
+
+        legOutcome = LegOutcome.Skipped;
+        legReason = "could not get back to a house with a summoning bell".Loc();
+        Log.Information(verdict switch
+        {
+            HomeReturnWait.TimedOut => $"[MultiCharacterTour] {CurrentCharacterName}：等 AutoRetainer 回房超過 {HomeReturnRules.WaitCap.TotalMinutes:F0} 分鐘（狀態 {state?.ToString() ?? "?"}），跳過；交還控制權後 AutoRetainer 會中止回房。",
+            HomeReturnWait.Lost => $"[MultiCharacterTour] {CurrentCharacterName}：回房途中問不到 AutoRetainer 的狀態，跳過。",
+            _ => $"[MultiCharacterTour] {CurrentCharacterName}：AutoRetainer 放棄回房（狀態 {state}，原因見 AutoRetainer 的 [PostprocessHomeReturn] 那行），跳過。",
+        });
+        EnterPhase(Phase.Closing);
     }
 
     /// <summary>

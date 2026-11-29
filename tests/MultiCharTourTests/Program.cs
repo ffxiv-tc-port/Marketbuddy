@@ -19,6 +19,9 @@ internal static class Program
         ArmBlockOrder();
         LegMayListTruthTable();
         LegListIsNeverWiderThanThePanel();
+        HomeReturnAsksOnceAndOnlyWhenOn();
+        HomeReturnStartResults();
+        HomeReturnWaitVerdicts();
 
         Console.WriteLine($"passed {passes}, failed {failures}");
         return failures == 0 ? 0 : 1;
@@ -113,5 +116,39 @@ internal static class Program
 
         book.SyncCharacter(8);
         Check("panel.otherCharNotOptedOut", !book.OptedOut(8) && book.Count == 0);
+    }
+
+    private static void HomeReturnAsksOnceAndOnlyWhenOn()
+    {
+        Check("home.offNeverAsks", !HomeReturnRules.ShouldAsk(false, false) && !HomeReturnRules.ShouldAsk(false, true));
+        Check("home.onAsksFirstTime", HomeReturnRules.ShouldAsk(true, false));
+        Check("home.onlyOncePerLeg", !HomeReturnRules.ShouldAsk(true, true));
+    }
+
+    private static void HomeReturnStartResults()
+    {
+        Check("home.start.null", HomeReturnRules.ClassifyStart(null) == HomeReturnAsk.Unavailable);
+        Check("home.start.accepted", HomeReturnRules.ClassifyStart(1) == HomeReturnAsk.Started);
+        Check("home.start.noHouse", HomeReturnRules.ClassifyStart(-1) == HomeReturnAsk.NoHouse);
+        Check("home.start.refused", HomeReturnRules.ClassifyStart(0) == HomeReturnAsk.Refused);
+        // 不認得的值不可當成出發：那樣會等滿上限才跳過。
+        Check("home.start.unknownIsRefused", HomeReturnRules.ClassifyStart(2) == HomeReturnAsk.Refused &&
+                                             HomeReturnRules.ClassifyStart(-2) == HomeReturnAsk.Refused);
+    }
+
+    private static void HomeReturnWaitVerdicts()
+    {
+        var early = TimeSpan.FromSeconds(30);
+        var late = HomeReturnRules.WaitCap + TimeSpan.FromSeconds(1);
+        Check("home.capWiderThanAr", HomeReturnRules.WaitCap > TimeSpan.FromMinutes(8));
+        Check("home.wait.running", HomeReturnRules.ClassifyState(1, early) == HomeReturnWait.Waiting);
+        Check("home.wait.atCapStillWaits", HomeReturnRules.ClassifyState(1, HomeReturnRules.WaitCap) == HomeReturnWait.Waiting);
+        Check("home.wait.timedOut", HomeReturnRules.ClassifyState(1, late) == HomeReturnWait.TimedOut);
+        Check("home.wait.arrived", HomeReturnRules.ClassifyState(2, early) == HomeReturnWait.Arrived);
+        Check("home.wait.arrivedLateStillCounts", HomeReturnRules.ClassifyState(2, late) == HomeReturnWait.Arrived);
+        Check("home.wait.gaveUp", HomeReturnRules.ClassifyState(3, early) == HomeReturnWait.GaveUp);
+        Check("home.wait.idleIsGaveUp", HomeReturnRules.ClassifyState(0, early) == HomeReturnWait.GaveUp);
+        Check("home.wait.lost", HomeReturnRules.ClassifyState(null, early) == HomeReturnWait.Lost);
+        Check("home.wait.gaveUpBeatsCap", HomeReturnRules.ClassifyState(3, late) == HomeReturnWait.GaveUp);
     }
 }

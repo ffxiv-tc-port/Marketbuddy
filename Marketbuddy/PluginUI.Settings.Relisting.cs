@@ -495,7 +495,7 @@ namespace Marketbuddy
                     ref conf.MultiCharTourEnabled))
                 conf.Save();
             HelpMarker(
-                "Needs AutoRetainer. Each time AutoRetainer has finished a character and is about to log out to the next one, it hands over and this plugin runs one all-retainer relist tour, then hands control straight back. You have to arm it by hand for each round: arming is never saved, so restarting the game or reloading the plugin always leaves it off, and it disarms itself as soon as every character in the round is done. Nothing walks your character anywhere - a character that is not standing within reach of a summoning bell is simply skipped, unless you turn on \"In a Company Workshop, let AutoRetainer walk up to a nearby bell that is out of reach\"."
+                "Needs AutoRetainer. Each time AutoRetainer has finished a character and is about to log out to the next one, it hands over and this plugin runs one all-retainer relist tour, then hands control straight back. You have to arm it by hand for each round: arming is never saved, so restarting the game or reloading the plugin always leaves it off, and it disarms itself as soon as every character in the round is done. Nothing walks your character anywhere - a character that is not standing within reach of a summoning bell is simply skipped, unless you turn on \"In a Company Workshop, let AutoRetainer walk up to a nearby bell that is out of reach\" or \"When there is no summoning bell nearby, let AutoRetainer take the character back to its own house\"."
                     .Loc());
 
             // 子選項一律畫出來（關著時停用），不然沒開上一層的人永遠不知道有這個選項。
@@ -512,6 +512,19 @@ namespace Marketbuddy
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 WrappedTooltip(bellHelp);
             HelpMarker(bellHelp);
+
+            DrawNestIndicator(1);
+            if (!tourOn) ImGui.BeginDisabled();
+            if (ImGui.Checkbox("When there is no summoning bell nearby, let AutoRetainer take the character back to its own house".Loc(),
+                    ref conf.MultiCharTourReturnHomeWhenNoBell))
+                conf.Save();
+            if (!tourOn) ImGui.EndDisabled();
+            var homeHelp = tourOn
+                ? "Off by default, and only inside a multi-character round you armed by hand. When a character is somewhere with no summoning bell at all (a Grand Company barracks, say), AutoRetainer teleports it to its Free Company house - or its private house if it has no Free Company house - for about 250 Gil per teleport, walks in, and goes on into the Company Workshop if there is no bell in reach inside; then this plugin opens the bell as usual (a workshop bell that is out of reach needs the option above). Never an apartment or an inn. Needs Lifestream. A character with no house, in a duty, on another world, with under 1,000 Gil, or that is not inside within 10 minutes is skipped as before. Off: such a character is skipped, as before.".Loc()
+                : "Turn on \"Relist across characters together with AutoRetainer's multi mode\" first.".Loc();
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                WrappedTooltip(homeHelp);
+            HelpMarker(homeHelp);
 
             var multi = marketbuddy.MultiCharTour;
             DrawMultiCharModeCombo(tourOn, multi.IsArmed);
