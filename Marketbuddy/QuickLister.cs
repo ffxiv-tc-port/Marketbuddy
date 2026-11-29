@@ -267,6 +267,9 @@ namespace Marketbuddy
         /// <summary>批次上架；建構後注入。沒有 arm 的右鍵選單在它跑的時候出現＝使用者或別的插件介入。</summary>
         internal BatchLister? BatchLister { get; set; }
 
+        /// <summary>賣給商店；建構後注入。上架成功時只叫它把同一格從清單拿掉。</summary>
+        internal VendorSeller? VendorSeller { get; set; }
+
         // Every quick-list still waiting for its menu-jump to open a RetainerSell
         // window. A list (not a single pending slot) so a fast burst of right-clicks
         // never has one selection clobber another before its window has opened;
@@ -1457,6 +1460,7 @@ namespace Marketbuddy
                     watches.RemoveAt(w);
                     matchedSlots[matchedSlot] = new MatchedListing(watch.ItemId, watch.RetainerId);
                     recentSourceMatches.Add(new SourceMatch(watch.RetainerId, watch.ItemId, watch.Source, matchedSlot, DateTime.UtcNow));
+                    VendorSeller?.NoteQuickListed(watch.Source.Container, watch.Source.Slot, watch.ItemId, watch.Name);
                     if (watch.Sent && watch.BatchToken == 0)
                         claimedThisPump.Add(watch);
                     // 刻意不交給引擎：沒按確認的那一件是使用者自己上架、價格自己填的。認領照留，免得別筆再認到它。

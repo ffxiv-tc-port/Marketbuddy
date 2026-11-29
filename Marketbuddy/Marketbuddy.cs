@@ -218,7 +218,10 @@ namespace Marketbuddy
                 MultiTour.BatchLister = BatchLister;
                 MultiTour.VendorSeller = VendorSeller;
                 if (QuickLister != null)
+                {
                     QuickLister.BatchLister = BatchLister;
+                    QuickLister.VendorSeller = VendorSeller;
+                }
 
                 // 低價下架紀錄在執行緒池上讀檔；背包分揀只訂閱 Framework.Update、按了按鈕才做事。
                 LowPriceDelistLedger.BeginLoad();

@@ -174,9 +174,16 @@ namespace Marketbuddy
         public long SoldGil { get; private set; }
         public int SkippedStacks { get; private set; }
 
+        /// <summary>背包分揀那一格對不上、但同一疊這一次已由「這一輪下架」那邊賣掉的格數；不算進 <see cref="SkippedStacks"/>。</summary>
+        public int RoundTwinStacks { get; private set; }
+
+        /// <summary>這一次「這一輪下架」那邊賣出的格子（判背包分揀的重複項用，一筆只抵一格）。</summary>
+        private readonly List<VendorSellSlot> roundSoldThisRun = new();
+
         // 這一次賣商店裡「那一格和清單對不上」的診斷計數；只寫記錄，不影響賣不賣。
         private readonly int[] mismatchByDiff = new int[(int)VendorSellSlotDiff.Identical + 1];
         private int mismatchFromSort;
+        private int mismatchRoundTwin;
         private int mismatchAtMenu;
         private readonly List<uint> diagLoaded = new();
         private readonly List<VendorSellSlot> diagSlots = new();
@@ -232,8 +239,7 @@ namespace Marketbuddy
             sortContentId = PlayerState.ContentId;
             foreach (var pick in picks)
             {
-                if (pick.VendorUnitPrice == 0 || pick.Slot.NeedsConfirmation || pick.Slot.Armory ||
-                    pick.Slot.Key.ItemId == 0 || pick.Slot.Key.ItemId == uint.MaxValue)
+                if (!Accepts(pick))
                     continue;
                 sortPicks.Add(pick);
             }
@@ -244,7 +250,7 @@ namespace Marketbuddy
 
         /// <summary>
         /// 只加不換：批次上架判成低於門檻的那幾格加進清單（不開始賣）。依格子去重，已取消的勾選照留。
-        /// 回傳真的加進去幾格（商店不收、會跳確認框、兵裝庫的不收）。
+        /// 回傳真的加進去幾格（商店不收、會跳確認框、兵裝庫、珍稀品的不收）。
         /// </summary>
         public int AddSortPicks(IReadOnlyList<SortPick> picks)
         {
@@ -258,8 +264,7 @@ namespace Marketbuddy
             var added = 0;
             foreach (var pick in picks)
             {
-                if (pick.VendorUnitPrice == 0 || pick.Slot.NeedsConfirmation || pick.Slot.Armory ||
-                    pick.Slot.Key.ItemId == 0 || pick.Slot.Key.ItemId == uint.MaxValue ||
+                if (!Accepts(pick) ||
                     sortPicks.Exists(p => p.Slot.Container == pick.Slot.Container && p.Slot.Slot == pick.Slot.Slot))
                     continue;
                 sortPicks.Add(pick);
@@ -269,6 +274,35 @@ namespace Marketbuddy
             if (added > 0)
                 SortVersion++;
             return added;
+        }
+
+        private static bool Accepts(SortPick pick)
+        {
+            var sheet = DataManager.GetExcelSheet<Item>();
+            var unique = sheet != null && sheet.TryGetRow(pick.Slot.Key.ItemId, out var row) && row.IsUnique;
+            return VendorSellPlanner.AcceptsSortPick(pick.Slot, pick.VendorUnitPrice, unique);
+        }
+
+        /// <summary>
+        /// 快速上架判定上架成功（市場格出現那件道具）時呼叫：清單上同一格同道具的那一項拿掉。
+        /// 🔴 只會讓清單變短，不開始賣、不碰任何視窗；正在賣時也只動清單，已排好的那一件照樣在送出前重查。
+        /// </summary>
+        internal void NoteQuickListed(int container, int slot, uint itemId, string name)
+        {
+            var removed = 0;
+            for (var i = sortPicks.Count - 1; i >= 0; i--)
+            {
+                if (!VendorSellPlanner.ListedFromPickSlot(sortPicks[i].Slot, container, slot, itemId))
+                    continue;
+                sortPicks.RemoveAt(i);
+                removed++;
+            }
+
+            if (removed == 0)
+                return;
+            SortVersion++;
+            Log.Information(
+                $"[Marketbuddy] VendorSell: {(InventoryType)container}#{slot} {name} 已快速上架，從賣給商店的清單拿掉（{removed} 項）");
         }
 
         public void ClearSortPicks()
@@ -623,8 +657,11 @@ namespace Marketbuddy
             SoldStacks = 0;
             SoldGil = 0;
             SkippedStacks = 0;
+            RoundTwinStacks = 0;
+            roundSoldThisRun.Clear();
             Array.Clear(mismatchByDiff);
             mismatchFromSort = 0;
+            mismatchRoundTwin = 0;
             mismatchAtMenu = 0;
             WaitingFor = string.Empty;
             contextMenuHiddenFrames = 0;
@@ -844,9 +881,13 @@ namespace Marketbuddy
             RefreshPlan();
             if (!StillPlanned(job, out var why, out var slotMismatch))
             {
+                var twin = slotMismatch && TakeRoundTwin(job);
                 if (slotMismatch)
-                    LogSlotMismatch(job, atMenu: false);
-                Skip(job, why);
+                    LogSlotMismatch(job, atMenu: false, twin);
+                if (twin)
+                    SkipRoundTwin(job);
+                else
+                    Skip(job, why);
                 return;
             }
 
@@ -872,8 +913,12 @@ namespace Marketbuddy
                         (job.MergedExisting > 0 ? $"（併入原有堆疊整疊賣，其中原有 {job.MergedExisting}）" : string.Empty));
                     return;
                 case VendorSellMenuResult.SlotMismatch:
-                    LogSlotMismatch(job, atMenu: true);
-                    Skip(job, "the slot no longer matches what was planned".Loc());
+                    var menuTwin = TakeRoundTwin(job);
+                    LogSlotMismatch(job, atMenu: true, menuTwin);
+                    if (menuTwin)
+                        SkipRoundTwin(job);
+                    else
+                        Skip(job, "the slot no longer matches what was planned".Loc());
                     return;
                 default:
                     if (menuDump.Length > 0)
@@ -904,7 +949,9 @@ namespace Marketbuddy
             {
                 if (job.FromSort)
                     RemoveSortPick(p);
-                else if (round != null)
+                else
+                    roundSoldThisRun.Add(p);
+                if (!job.FromSort && round != null)
                 {
                     // 整疊賣的那一格：只有這一輪下架回來的量算進「已賣」，原有的量另記成那一格已經用掉。
                     var roundPortion = p.Quantity - job.MergedExisting;
@@ -979,7 +1026,7 @@ namespace Marketbuddy
         /// 診斷：那一格現在放的是什麼、清單原本是什麼、別處有幾格同道具同 HQ 同數量。逐格一行 Information。
         /// 只讀這一幀的背包，不改任何判斷。
         /// </summary>
-        private void LogSlotMismatch(SellJob job, bool atMenu)
+        private void LogSlotMismatch(SellJob job, bool atMenu, bool roundTwin)
         {
             try
             {
@@ -989,6 +1036,8 @@ namespace Marketbuddy
                 mismatchByDiff[(int)diff]++;
                 if (job.FromSort)
                     mismatchFromSort++;
+                if (roundTwin)
+                    mismatchRoundTwin++;
                 if (atMenu)
                     mismatchAtMenu++;
 
@@ -1009,7 +1058,7 @@ namespace Marketbuddy
 
                 var now = !readable ? "讀不到" : current is { } c ? DescribeContent(c) : "空格";
                 Log.Information(
-                    $"[Marketbuddy] VendorSell: 對不上的那一格（{(job.FromSort ? "背包分揀" : "這一輪下架")}，" +
+                    $"[Marketbuddy] VendorSell: 對不上的那一格（{(job.FromSort ? roundTwin ? "背包分揀，已在這一輪賣掉（重複）" : "背包分揀" : "這一輪下架")}，" +
                     $"{(atMenu ? "右鍵選單核對" : "賣前核對")}）{DescribeSlot(p)}：清單＝{job.Name}（{DescribeContent(p)}），" +
                     $"現在＝{now}；差別＝{DiffText(diff)}；別處同道具同 HQ 同數量 {lookalikes} 格（細節也相同 {sameDetail} 格）" +
                     (where.Count > 0 ? $"：{string.Join("、", where)}" : string.Empty));
@@ -1068,7 +1117,8 @@ namespace Marketbuddy
 
             Log.Information(
                 $"[Marketbuddy] VendorSell: 這次有 {total} 格和清單對不上：{string.Join("、", parts)}" +
-                $"（背包分揀 {mismatchFromSort} 格、這一輪下架 {total - mismatchFromSort} 格；右鍵選單核對 {mismatchAtMenu} 格）");
+                $"（背包分揀 {mismatchFromSort} 格，其中已在這一輪賣掉（重複）{mismatchRoundTwin} 格；" +
+                $"這一輪下架 {total - mismatchFromSort} 格；右鍵選單核對 {mismatchAtMenu} 格）");
         }
 
         private static int MergedExistingOf(VendorSellVerdict v, VendorSellSlot slot)
@@ -1091,6 +1141,20 @@ namespace Marketbuddy
             }
 
             SortVersion++;
+        }
+
+        /// <summary>背包分揀那一格對不上，而同一疊這一次已經賣掉了：照樣不賣，只是不當成錯誤報給使用者。</summary>
+        private bool TakeRoundTwin(SellJob job)
+            => job.FromSort && VendorSellPlanner.TakeSoldTwin(roundSoldThisRun, job.Planned);
+
+        private void SkipRoundTwin(SellJob job)
+        {
+            RemoveSortPick(job.Planned);
+            RoundTwinStacks++;
+            Log.Information(
+                $"[Marketbuddy] VendorSell: 略過 {DescribeSlot(job.Planned)} {job.Name}：已在這一輪賣掉（重複）——" +
+                $"同道具同 HQ 同數量 x{job.Planned.Quantity} 的一疊這一次已由「這一輪下架」那邊賣出");
+            Advance();
         }
 
         private void Skip(SellJob job, string why)
@@ -1123,7 +1187,8 @@ namespace Marketbuddy
             ReleaseSuppressionIfHeld();
             planRefreshedAt = DateTime.MinValue;
             Log.Information(
-                $"[Marketbuddy] VendorSell: 完成，賣出 {SoldStacks} 格（約 {SoldGil:N0} gil），跳過 {SkippedStacks} 格");
+                $"[Marketbuddy] VendorSell: 完成，賣出 {SoldStacks} 格（約 {SoldGil:N0} gil），跳過 {SkippedStacks} 格" +
+                (RoundTwinStacks > 0 ? $"，另有 {RoundTwinStacks} 格已在這一輪賣掉（重複）" : string.Empty));
             LogMismatchSummary();
             ChatGui.Print("[Marketbuddy] Sold to the shop: ?? stack(s) (about ?? gil), ?? skipped"
                 .Loc(SoldStacks, SoldGil.ToString("N0"), SkippedStacks));
@@ -1142,6 +1207,7 @@ namespace Marketbuddy
             planRefreshedAt = DateTime.MinValue;
             Log.Information(
                 $"[Marketbuddy] VendorSell: 中止（{reason}），賣出 {SoldStacks} 格（約 {SoldGil:N0} gil），跳過 {SkippedStacks} 格，" +
+                (RoundTwinStacks > 0 ? $"已在這一輪賣掉（重複）{RoundTwinStacks} 格，" : string.Empty) +
                 $"剩 {Math.Max(0, jobs.Count - jobIndex)} 格沒處理");
             LogMismatchSummary();
             ChatGui.PrintError("[Marketbuddy] Selling to the shop stopped: ?? (?? sold, about ?? gil, ?? skipped)"

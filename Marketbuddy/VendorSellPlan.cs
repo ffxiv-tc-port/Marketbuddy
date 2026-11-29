@@ -523,6 +523,36 @@ namespace Marketbuddy
 
             return count;
         }
+
+        /// <summary>
+        /// 背包分揀那一格對不上時：這一次已由「這一輪下架」那邊賣出同道具、同 HQ、同數量的一疊＝同一疊被列了兩次。
+        /// 命中就從 <paramref name="soldThisRun"/> 取走那一筆（一筆只抵一格）。只給分類用，不影響賣不賣。
+        /// </summary>
+        public static bool TakeSoldTwin(List<VendorSellSlot> soldThisRun, VendorSellSlot planned)
+        {
+            for (var i = 0; i < soldThisRun.Count; i++)
+            {
+                var s = soldThisRun[i];
+                if (s.Key != planned.Key || s.Quantity != planned.Quantity)
+                    continue;
+                soldThisRun.RemoveAt(i);
+                return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// 背包分揀／批次上架交來的一格收不收進賣商店清單：商店不收（單價 0）、賣時會跳確認框、兵裝庫、
+        /// 連結格與珍稀品都不收（珍稀品與背包分揀、這一輪的判斷一致，留給使用者自己處理）。
+        /// </summary>
+        public static bool AcceptsSortPick(VendorSellSlot slot, uint vendorUnitPrice, bool unique)
+            => vendorUnitPrice != 0 && !slot.NeedsConfirmation && !slot.Armory && !unique &&
+               slot.Key.ItemId != 0 && slot.Key.ItemId != uint.MaxValue;
+
+        /// <summary>快速上架從這一格上架了這件道具：清單上同一格、同道具的那一項已經不在背包。</summary>
+        public static bool ListedFromPickSlot(VendorSellSlot pick, int container, int slot, uint itemId)
+            => pick.Container == (uint)container && pick.Slot == slot && pick.Key.ItemId == itemId;
     }
 
     /// <summary>見 <see cref="VendorSellPlanner.DiffSlot"/>；判斷順序就是列舉順序。</summary>
