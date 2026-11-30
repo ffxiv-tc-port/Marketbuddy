@@ -216,8 +216,20 @@ namespace Marketbuddy
             PropertyNameCaseInsensitive = true,
         };
 
-        /// <summary>道具 id → 目前知道的事。發布之後不再修改，換值一律整個換掉一個新實例。</summary>
-        private static readonly ConcurrentDictionary<uint, ItemEntry> Cache = new();
+        /// <summary>除了目前世界之外，最多留幾個世界查過的答案（台服 8 個世界，加上目前那個剛好全留）。</summary>
+        private const int MaxRetainedWorlds = 7;
+
+        /// <summary>
+        /// 每個世界各一份「道具 id → 目前知道的事」。換世界時收起來、換回來拿回同一份（過期與還在查的先篩掉）。
+        /// 🔴 本世界最低價與資料中心的答案都綁在查詢的那個世界上：查詢結果一律寫回<b>發出查詢時</b>那個世界的份，不寫目前那份。
+        /// </summary>
+        private static readonly WorldCacheShelf<ItemEntry> Shelf = new(MaxRetainedWorlds);
+
+        /// <summary>目前世界那一份。項目發布之後不再修改，換值一律整個換掉一個新實例。</summary>
+        private static ConcurrentDictionary<uint, ItemEntry> Cache => Shelf.Current;
+
+        /// <summary>拍過的排除清單快照（同一個版號、同一個掛售世界拿回同一個，換角色再換回來時快取裡的答案仍算數）。只在 framework 執行緒上碰。</summary>
+        private static readonly SnapshotBook<ExclusionSnapshot> Snapshots = new();
 
         /// <summary>
         /// 目前生效的排除清單快照。
@@ -234,9 +246,6 @@ namespace Marketbuddy
         private static readonly LastSoldRequestQueue Queue = new();
 
         private static uint queueWorldId;
-
-        /// <summary>快取屬於哪個世界（換世界＝整份丟掉，資料中心可能不同）。</summary>
-        private static uint cacheWorldId;
 
         /// <summary>
         /// 這一輪要不要順便查近期成交與別的世界掛單、怎麼算（<see cref="Request"/> 在 framework 執行緒上照設定寫入）。
@@ -384,7 +393,7 @@ namespace Marketbuddy
                 WatchQueue.Clear();
             }
 
-            Cache.Clear();
+            Shelf.Clear();
             WatchCache.Clear();
             UnknownWorlds.Clear();
             dcWorlds = null;
@@ -450,12 +459,19 @@ namespace Marketbuddy
                 current.SellingWorldId == selling)
                 return current;
 
+            if (Snapshots.TryGet(conf, conf.WorldExclusionRevision, selling, out var kept))
+            {
+                exclusion = kept;
+                return kept;
+            }
+
             // 🔴 清單一律走這條唯一實作點拿：掛售發生的那個世界永遠不在裡面。
             //    id 用上面讀好的那一個，不讓它自己再讀一次——兩次讀到不同答案時
             //    會產生「清單扣掉 A、快照卻說扣掉 B」那種自相矛盾的組合。
             var worlds = conf.BuildPricingExclusions(selling);
             var next = new ExclusionSnapshot(conf.WorldExclusionRevision, selling, worlds);
             exclusion = next;
+            Snapshots.Add(conf, conf.WorldExclusionRevision, selling, next);
 
             // 要使用者回報的診斷一律寫 Information。
             var names = worlds.Count == 0
@@ -691,24 +707,33 @@ namespace Marketbuddy
             var snapshot = SyncExclusions();
 
             var rule = ReadHistoryRule();
-            if (worldId != cacheWorldId || rule != historyRule)
+            if (rule != historyRule)
             {
                 historyRule = rule;
-                // 換世界＝可能換了資料中心，整份丟掉重來。
-                Cache.Clear();
+                // 留著的答案（每個世界的）都是照舊規則算的。
+                Shelf.Clear();
                 lock (Gate)
                 {
                     Queue.Clear();
                 }
+            }
 
-                cacheWorldId = worldId;
+            if (worldId != Shelf.CurrentWorld)
+            {
+                // 佇列只認一個世界，排著的那幾件丟掉；它們的「查詢中」也一起篩掉，換回來時才會重排。
+                var switchedAt = DateTime.UtcNow;
+                Shelf.Switch(worldId, entry => IsReusable(entry, switchedAt));
+                lock (Gate)
+                {
+                    Queue.Clear();
+                }
             }
 
             if (UnknownWorlds.ContainsKey(worldId))
             {
                 // Universalis 不認得這個世界，問了只會再拿一次 404。直接標成「沒有資料」，
                 // 讓呼叫端立刻落回它原本的定價方式——標成「查詢中」會讓每一格白等 25 秒逾時。
-                Mark(itemIds.Where(x => x != 0), LastSoldState.NoData);
+                Mark(worldId, itemIds.Where(x => x != 0), LastSoldState.NoData);
                 return;
             }
 
@@ -736,13 +761,7 @@ namespace Marketbuddy
                             continue;
                         }
 
-                        var ttlMinutes = existing.State switch
-                        {
-                            LastSoldState.Ready => FreshMinutes,
-                            LastSoldState.NoData => NoDataMinutes,
-                            _ => FailedMinutes,
-                        };
-                        if (now - existing.StampUtc < TimeSpan.FromMinutes(ttlMinutes))
+                        if (IsReusable(existing, now))
                             continue;
                     }
 
@@ -810,7 +829,7 @@ namespace Marketbuddy
                         if (watch)
                             MarkWatch(batch, worldId, LastSoldState.Failed);
                         else
-                            Mark(batch, LastSoldState.Failed);
+                            Mark(worldId, batch, LastSoldState.Failed);
                         break;
                     }
 
@@ -873,7 +892,7 @@ namespace Marketbuddy
             var client = http;
             if (client == null)
             {
-                Mark(batch, LastSoldState.Failed);
+                Mark(worldId, batch, LastSoldState.Failed);
                 return;
             }
 
@@ -908,7 +927,7 @@ namespace Marketbuddy
                         Log.Information(
                             $"[Marketbuddy] 歷史賣出價：Universalis 不認得世界 id {worldId}，" +
                             "這一次遊戲期間不再向它查詢；重掛會照原本的市場比價進行。");
-                    Mark(batch, LastSoldState.NoData);
+                    Mark(worldId, batch, LastSoldState.NoData);
                     Stats.Succeeded();
                     return;
                 }
@@ -925,7 +944,7 @@ namespace Marketbuddy
                 else if (!response.IsSuccessStatusCode)
                 {
                     NoteFailure($"HTTP {(int)response.StatusCode}");
-                    Mark(batch, LastSoldState.Failed);
+                    Mark(worldId, batch, LastSoldState.Failed);
                     Stats.Failed();
                     return;
                 }
@@ -960,12 +979,12 @@ namespace Marketbuddy
                 foreach (var itemId in unresolved)
                 {
                     if (!recovered.Contains(itemId))
-                        Cache[itemId] = WithHistory(new ItemEntry
+                        Store(worldId, itemId, WithHistory(new ItemEntry
                         {
                             State = LastSoldState.NoData,
                             StampUtc = stamp,
                             ExclusionRevision = ex.Revision,
-                        }, itemId, medians, dc);
+                        }, itemId, medians, dc));
                 }
 
                 Volatile.Write(ref failureLogged, 0);
@@ -976,12 +995,12 @@ namespace Marketbuddy
             catch (OperationCanceledException) when (token.IsCancellationRequested)
             {
                 // 外掛卸載；不是錯誤。
-                Mark(batch, LastSoldState.Failed);
+                Mark(worldId, batch, LastSoldState.Failed);
             }
             catch (HttpRequestException e) when (IsResponseTooLarge(e))
             {
                 // 不是連線問題：不退避、不算進「回應太慢」，只是這一批沒有答案。
-                Mark(batch, LastSoldState.Failed);
+                Mark(worldId, batch, LastSoldState.Failed);
                 Stats.Failed();
             }
             catch (OperationCanceledException)
@@ -989,7 +1008,7 @@ namespace Marketbuddy
                 // 🔴 token 沒被取消卻擲取消＝HttpClient 自己的逾時（.NET 以 TaskCanceledException 回報）。
                 //    那是 Universalis 太慢，要讓斷路器看得到，不能當成卸載默默吞掉。
                 NoteFailure($"timeout {RequestTimeoutSeconds}s");
-                Mark(batch, LastSoldState.Failed);
+                Mark(worldId, batch, LastSoldState.Failed);
                 Stats.Failed();
             }
             catch (Exception e)
@@ -999,7 +1018,7 @@ namespace Marketbuddy
                 //    JsonException 是 Exception 的子類，所以會停在這裡：查詢迴圈不會被打死，
                 //    這一批被標成「失敗」（暫時的），下一批照常。
                 NoteFailure(e.Message);
-                Mark(batch, LastSoldState.Failed);
+                Mark(worldId, batch, LastSoldState.Failed);
                 Stats.Failed();
             }
         }
@@ -1047,7 +1066,7 @@ namespace Marketbuddy
                                minDcNq != null || minDcHq != null ||
                                nqExcluded || hqExcluded;
 
-                Cache[result.itemId] = WithHistory(new ItemEntry
+                Store(worldId, result.itemId, WithHistory(new ItemEntry
                 {
                     State = anything ? LastSoldState.Ready : LastSoldState.NoData,
                     Nq = nq,
@@ -1060,7 +1079,7 @@ namespace Marketbuddy
                     ExcludedHq = hqExcluded,
                     ExclusionRevision = ex.Revision,
                     StampUtc = now,
-                }, result.itemId, medians, dc);
+                }, result.itemId, medians, dc));
                 handled.Add(result.itemId);
             }
 
@@ -1076,17 +1095,41 @@ namespace Marketbuddy
             }
         }
 
-        private static void Mark(IEnumerable<uint> itemIds, LastSoldState state)
+        private static void Mark(uint worldId, IEnumerable<uint> itemIds, LastSoldState state)
         {
+            var bucket = Shelf.For(worldId);
+            if (bucket == null)
+                return;
             var now = DateTime.UtcNow;
             var revision = exclusion.Revision;
             foreach (var itemId in itemIds)
-                Cache[itemId] = new ItemEntry
+                bucket[itemId] = new ItemEntry
                 {
                     State = state,
                     StampUtc = now,
                     ExclusionRevision = revision,
                 };
+        }
+
+        /// <summary>把答案寫進 <paramref name="worldId"/> 那一份；那個世界已經不留了就丟掉（下次去那裡會重問）。</summary>
+        private static void Store(uint worldId, uint itemId, ItemEntry entry)
+        {
+            if (Shelf.For(worldId) is { } bucket)
+                bucket[itemId] = entry;
+        }
+
+        /// <summary>這筆答案還不用重問：已經問完、而且還在各自狀態的有效時間內。</summary>
+        private static bool IsReusable(ItemEntry entry, DateTime nowUtc)
+        {
+            if (entry.State == LastSoldState.Loading)
+                return false;
+            var ttlMinutes = entry.State switch
+            {
+                LastSoldState.Ready => FreshMinutes,
+                LastSoldState.NoData => NoDataMinutes,
+                _ => FailedMinutes,
+            };
+            return nowUtc - entry.StampUtc < TimeSpan.FromMinutes(ttlMinutes);
         }
 
         private static readonly LastSoldHealth Health = new();
@@ -1252,7 +1295,7 @@ namespace Marketbuddy
                 {
                     if (entry == null)
                         continue;
-                    Cache[itemId] = WithHistory(entry, itemId, medians, dc);
+                    Store(worldId, itemId, WithHistory(entry, itemId, medians, dc));
                     recovered.Add(itemId);
                 }
             }

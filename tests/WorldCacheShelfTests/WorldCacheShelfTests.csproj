@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- 離線情境測試：最近成交價快取依世界分開存（WorldCacheShelf）與排除清單快照重用（SnapshotBook）。
+         只編 WorldCacheShelf.cs 一個純邏輯檔，不引用 Dalamud。不在 Marketbuddy.sln 裡，CI 不會碰到它。
+         ShelfSource 可指到別的檔（給突變體驗證用），預設是正式那份。執行方式寫在 Program.cs 開頭。 -->
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net9.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <LangVersion>latest</LangVersion>
+        <ImplicitUsings>disable</ImplicitUsings>
+        <ShelfSource Condition="'$(ShelfSource)' == ''">../../Marketbuddy/WorldCacheShelf.cs</ShelfSource>
+    </PropertyGroup>
+    <ItemGroup>
+        <Compile Include="$(ShelfSource)" Link="WorldCacheShelf.cs" />
+    </ItemGroup>
+</Project>
