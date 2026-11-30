@@ -8,11 +8,18 @@ namespace Marketbuddy
 {
     internal static partial class LastSoldPriceSource
     {
-        /// <summary>aggregated 端點一次最多 100 件（Universalis 文件）。</summary>
+        /// <summary>CurrentlyShown 一次最多 100 件（Universalis 文件）。</summary>
         private const int UploadTimesBatch = 100;
 
         /// <summary>整份上傳時間最多抓這麼久；超過就放棄，呼叫端退回本機時間排序。</summary>
         private static readonly TimeSpan UploadTimesBudget = TimeSpan.FromMinutes(10);
+
+        /// <summary>
+        /// 以資料中心為範圍的 CurrentlyShown 只留道具 id 與各世界上傳時間。不用 aggregated：它的 worldUploadTimes
+        /// 只列結果其他欄位提到的世界，以資料中心查時每個世界大多缺。單件回應沒有 items 這一層，所以兩種路徑都列。
+        /// listings=1：listings=0 時沒有掛單的道具上傳時間是 0。
+        /// </summary>
+        private const string UploadTimesFields = "items.itemID,items.worldUploadTimes,itemID,worldUploadTimes";
 
         /// <summary>等道具清單建好再抓（清單在執行緒池上建）；整段在執行緒池上跑。</summary>
         internal static Task<(UploadTimes? Times, string Why)> FetchUploadTimesAfterAsync(
@@ -72,11 +79,14 @@ namespace Marketbuddy
                     Interlocked.Exchange(ref lastRequestTicks, DateTime.UtcNow.Ticks);
                     Stats.Query(batch);
                     times.Requests++;
-                    var url = "https://universalis.app/api/v2/aggregated/" + Uri.EscapeDataString(dc) + "/" + string.Join(",", batch);
+                    var url = "https://universalis.app/api/v2/" + Uri.EscapeDataString(dc) + "/" + string.Join(",", batch) +
+                              "?listings=1&entries=0&fields=" + UploadTimesFields;
                     using var response = await SendWithRetryAsync(client, url, linked.Token).ConfigureAwait(false);
 
-                    // 400＝這一批一件都不在 Universalis 的可上市清單裡：沒有時間可記，不是失敗。
-                    if (response.StatusCode == HttpStatusCode.BadRequest)
+                    // 400＝這一批一件都不在 Universalis 的可上市清單裡；單件 404＝不認得這件道具。沒有時間可記，不是失敗。
+                    // 多件 404＝不認得這個資料中心，照失敗處理。
+                    if (response.StatusCode == HttpStatusCode.BadRequest
+                        || (response.StatusCode == HttpStatusCode.NotFound && batch.Count == 1))
                     {
                         Stats.Succeeded();
                         progress?.Invoke(b + 1, batches);
@@ -90,7 +100,7 @@ namespace Marketbuddy
                     }
 
                     var bytes = await response.Content.ReadAsByteArrayAsync(linked.Token).ConfigureAwait(false);
-                    times.AddAggregated(bytes);
+                    times.AddCurrentlyShown(bytes);
                     Stats.Succeeded();
                     progress?.Invoke(b + 1, batches);
                 }

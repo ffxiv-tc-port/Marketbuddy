@@ -34,38 +34,70 @@ namespace Marketbuddy
         }
 
         /// <summary>
-        /// 解析 <c>/api/v2/aggregated/{資料中心}/{道具…}</c> 的回應：<c>results[].itemId</c> 與
-        /// <c>results[].worldUploadTimes[].{worldId,timestamp}</c>（毫秒）。<c>failedItems</c>＝Universalis 不認得，不記。
+        /// 解析以資料中心為範圍的 CurrentlyShown（<c>/api/v2/{資料中心}/{道具…}</c>，fields 只留 itemID 與 worldUploadTimes）：
+        /// 多件＝<c>items.{道具}.{itemID, worldUploadTimes}</c>，單件沒有 <c>items</c> 這一層；
+        /// <c>worldUploadTimes</c>＝物件 <c>{"世界 id": 毫秒}</c>。缺欄位、0 或不合理的時間不記（該件改用本機時間）。
         /// </summary>
         /// <returns>這份回應裡有幾件道具。格式不對擲 <see cref="JsonException"/>（呼叫端當這一輪抓失敗）。</returns>
-        internal int AddAggregated(ReadOnlySpan<byte> json)
+        internal int AddCurrentlyShown(ReadOnlySpan<byte> json)
         {
             using var doc = JsonDocument.Parse(json.ToArray(), new JsonDocumentOptions { MaxDepth = 16 });
-            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
                 throw new JsonException("not an object");
-            if (!doc.RootElement.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array)
-                return 0;
+            if (!root.TryGetProperty("items", out var items))
+                return AddCurrentlyShownItem(root, null) ? 1 : 0;
+
             var n = 0;
-            foreach (var result in results.EnumerateArray())
+            if (items.ValueKind == JsonValueKind.Object)
             {
-                if (result.ValueKind != JsonValueKind.Object
-                    || !result.TryGetProperty("itemId", out var idElement) || idElement.ValueKind != JsonValueKind.Number
-                    || !idElement.TryGetUInt32(out var itemId))
-                    continue;
-                n++;
-                if (!result.TryGetProperty("worldUploadTimes", out var times) || times.ValueKind != JsonValueKind.Array)
-                    continue;
-                foreach (var t in times.EnumerateArray())
+                foreach (var entry in items.EnumerateObject())
                 {
-                    if (t.ValueKind == JsonValueKind.Object
-                        && t.TryGetProperty("worldId", out var w) && w.ValueKind == JsonValueKind.Number && w.TryGetUInt32(out var worldId)
-                        && t.TryGetProperty("timestamp", out var ts) && ts.ValueKind == JsonValueKind.Number && ts.TryGetInt64(out var ms)
-                        && ms > 0 && ms < 4_102_444_800_000)
-                        Set(worldId, itemId, DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime);
+                    if (AddCurrentlyShownItem(entry.Value, entry.Name))
+                        n++;
+                }
+            }
+            else if (items.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var item in items.EnumerateArray())
+                {
+                    if (AddCurrentlyShownItem(item, null))
+                        n++;
                 }
             }
 
             return n;
+        }
+
+        /// <param name="key">多件回應 <c>items</c> 的鍵（＝道具 id）；itemID 被篩掉時用它。</param>
+        private bool AddCurrentlyShownItem(JsonElement item, string? key)
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+                return false;
+            uint itemId;
+            if (item.TryGetProperty("itemID", out var idElement))
+            {
+                if (idElement.ValueKind != JsonValueKind.Number || !idElement.TryGetUInt32(out itemId))
+                    return false;
+            }
+            else if (key == null || !uint.TryParse(key, out itemId))
+            {
+                return false;
+            }
+
+            if (itemId == 0)
+                return false;
+            if (!item.TryGetProperty("worldUploadTimes", out var times) || times.ValueKind != JsonValueKind.Object)
+                return true;
+            foreach (var t in times.EnumerateObject())
+            {
+                if (uint.TryParse(t.Name, out var worldId) && worldId != 0
+                    && t.Value.ValueKind == JsonValueKind.Number && t.Value.TryGetInt64(out var ms)
+                    && ms > 0 && ms < 4_102_444_800_000)
+                    Set(worldId, itemId, DateTimeOffset.FromUnixTimeMilliseconds(ms).UtcDateTime);
+            }
+
+            return true;
         }
     }
 

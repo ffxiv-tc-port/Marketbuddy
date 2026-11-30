@@ -58,7 +58,7 @@ internal static class Program
             Run(nameof(RoundProgressSurvivesRestart), RoundProgressSurvivesRestart);
             Run(nameof(FullMarketOrderingAndSkips), FullMarketOrderingAndSkips);
             Run(nameof(FullMarketFallsBackToLocalTimes), FullMarketFallsBackToLocalTimes);
-            Run(nameof(UniversalisAggregatedParse), UniversalisAggregatedParse);
+            Run(nameof(UniversalisCurrentlyShownParse), UniversalisCurrentlyShownParse);
             Run(nameof(WorldChoiceIsBatchedPerWorld), WorldChoiceIsBatchedPerWorld);
             Run(nameof(FullStartNeedsCapabilityAndUnknownKindNeverRuns), FullStartNeedsCapabilityAndUnknownKindNeverRuns);
             Run(nameof(HostDropsDuringFullScanBackfillKeepsSales), HostDropsDuringFullScanBackfillKeepsSales);
@@ -952,26 +952,41 @@ internal static class Program
             string.Join(",", plan2.Queue));
     }
 
-    private static void UniversalisAggregatedParse()
+    private static void UniversalisCurrentlyShownParse()
     {
-        // 形狀照 Universalis v2 aggregated 的文件：results[].itemId、results[].worldUploadTimes[].{worldId,timestamp(ms)}、failedItems。
+        // 形狀照 Universalis v2 CurrentlyShown（資料中心範圍、fields=items.itemID,items.worldUploadTimes）：
+        // items 以道具 id 為鍵；worldUploadTimes 是 {"世界 id": 毫秒}，只含有掛單的世界。
         var json = """
-                   {"results":[
-                     {"itemId":5057,"nq":{"minListing":{"world":{"price":10}}},"hq":{},
-                      "worldUploadTimes":[{"worldId":4028,"timestamp":1764140400000},{"worldId":4029,"timestamp":1764054000000}]},
-                     {"itemId":5058,"nq":{},"hq":{},"worldUploadTimes":[]},
-                     {"itemId":"bad"}],
-                    "failedItems":[99999]}
+                   {"items":{
+                     "5057":{"itemID":5057,"worldUploadTimes":{"4028":1764140400000,"4029":1764054000000}},
+                     "5058":{"itemID":5058,"worldUploadTimes":{}},
+                     "5059":{"itemID":5059},
+                     "5060":{"itemID":5060,"worldUploadTimes":{"4028":0,"4030":null,"x":1764140400000,"4031":1764140400000}},
+                     "5061":{"worldUploadTimes":{"4028":1764140400000}},
+                     "bad":{"itemID":"bad"}}}
                    """u8;
         var times = new UploadTimes();
-        var n = times.AddAggregated(json);
-        Check("items counted", n == 2, n.ToString());
-        Check("upload time per world", times.TryGet(4028, 5057, out var t) && t == DateTimeOffset.FromUnixTimeMilliseconds(1764140400000).UtcDateTime);
-        Check("no time recorded for an item nobody uploaded", !times.TryGet(4028, 5058, out _) && times.Count == 2);
+        var n = times.AddCurrentlyShown(json);
+        Check("items counted", n == 5, n.ToString());
+        Check("upload time per world", times.TryGet(4028, 5057, out var t) && t == DateTimeOffset.FromUnixTimeMilliseconds(1764140400000).UtcDateTime
+                                       && times.TryGet(4029, 5057, out _));
+        Check("no time recorded for an item nobody uploaded", !times.TryGet(4028, 5058, out _) && !times.TryGet(4028, 5059, out _));
+        Check("0 / null / non-numeric world skipped, valid sibling kept",
+            !times.TryGet(4028, 5060, out _) && !times.TryGet(4030, 5060, out _) && times.TryGet(4031, 5060, out _));
+        Check("itemID filtered out: key is the item id", times.TryGet(4028, 5061, out _));
+        Check("only valid times counted", times.Count == 4, times.Count.ToString());
+
+        var single = new UploadTimes();
+        var one = single.AddCurrentlyShown("""{"itemID":5057,"worldUploadTimes":{"4035":1764140400000}}"""u8);
+        Check("single-item answer has no items layer", one == 1 && single.TryGet(4035, 5057, out _));
+        Check("fields filtered everything: nothing recorded, not a failure", new UploadTimes().AddCurrentlyShown("{}"u8) == 0);
+        Check("old array shape is not misread", new UploadTimes().AddCurrentlyShown(
+            """{"itemID":5057,"worldUploadTimes":[{"worldId":4028,"timestamp":1764140400000}]}"""u8) == 1);
+
         var threw = false;
         try
         {
-            new UploadTimes().AddAggregated("error code: 520"u8);
+            new UploadTimes().AddCurrentlyShown("error code: 520"u8);
         }
         catch (System.Text.Json.JsonException)
         {
@@ -979,6 +994,16 @@ internal static class Program
         }
 
         Check("non-JSON error page is a failure, not an empty answer", threw);
+
+        // 解析＋排程：0 值那件沒有 Universalis 時間、照本機時間排；一小時前有人上傳的那件被當成新鮮跳過。
+        var local = new Dictionary<uint, ItemBrief> { [5060] = new(Now2.AddDays(-2), false), [5062] = new(Now2.AddDays(-2), false) };
+        var withTimes = new UploadTimes();
+        withTimes.AddCurrentlyShown(System.Text.Encoding.UTF8.GetBytes(
+            "{\"items\":{\"5060\":{\"itemID\":5060,\"worldUploadTimes\":{\"4028\":0}},\"5062\":{\"itemID\":5062,\"worldUploadTimes\":{\"4028\":"
+            + new DateTimeOffset(Now2.AddHours(-1)).ToUnixTimeMilliseconds() + "}}}}"));
+        var plan = FullMarketPlanner.PlanWorld(4028, [5060, 5062], local, new HashSet<uint>(), withTimes, Now2, 24, 7);
+        Check("0 upload time falls back to local time; fresh upload is skipped",
+            string.Join(",", plan.Queue) == "5060" && plan.SkippedFresh == 1, string.Join(",", plan.Queue));
     }
 
     private static void WorldChoiceIsBatchedPerWorld()
