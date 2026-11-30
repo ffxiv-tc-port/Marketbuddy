@@ -158,9 +158,6 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
 
     private DateTime approachStartedAt = DateTime.MinValue;
 
-    /// <summary>這次走路是經 AR 收尾專用端點開始的(看它的狀態端點);false＝舊端點(看 AR 的 IsBusy)。</summary>
-    private bool approachViaPostprocessEndpoint;
-
     /// <summary>AR 走路結束但沒說「到了」:重新找一次鈴,仍搆不到就直接跳過,不再等滿開鈴逾時。</summary>
     private bool skipIfStillOutOfReach;
 
@@ -588,7 +585,6 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
         legBagListed = 0;
         approachRequested = false;
         approachInFlight = false;
-        approachViaPostprocessEndpoint = false;
         skipIfStillOutOfReach = false;
         homeReturnRequested = false;
         homeReturnInFlight = false;
@@ -737,25 +733,15 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
             if (DateTime.UtcNow - lastBellInteract < TimeSpan.FromMilliseconds(250))
                 return;
             lastBellInteract = DateTime.UtcNow;
-            if (approachViaPostprocessEndpoint)
-            {
-                // 問不到(AR 中途卸載)也當作走完:下面重新找一次鈴,搆不到就跳過。
-                var approachState = IPCManager.GetAutoRetainerWorkshopBellApproachState();
-                if (approachState == ApproachStateWalking)
-                    return;
-                approachInFlight = false;
-                phaseStartedAt = DateTime.UtcNow;
-                lastBellInteract = DateTime.MinValue;
-                skipIfStillOutOfReach = approachState != ApproachStateArrived;
-                Log.Information($"[MultiCharacterTour] {CurrentCharacterName}：AutoRetainer 走鈴結束（{(approachState == ApproachStateArrived ? "到了" : approachState == null ? "問不到狀態" : $"沒走到，狀態 {approachState}，原因見 AutoRetainer 的 [WorkshopBellApproach] 那行")}），重新找鈴。");
-                return;
-            }
-            if (IPCManager.IsAutoRetainerTaskChainBusy())
+            // 問不到(AR 中途卸載)也當作走完:下面重新找一次鈴,搆不到就跳過。
+            var approachState = IPCManager.GetAutoRetainerWorkshopBellApproachState();
+            if (approachState == ApproachStateWalking)
                 return;
             approachInFlight = false;
             phaseStartedAt = DateTime.UtcNow;
             lastBellInteract = DateTime.MinValue;
-            Log.Information($"[MultiCharacterTour] {CurrentCharacterName}：AutoRetainer 走完了，重新找鈴。");
+            skipIfStillOutOfReach = approachState != ApproachStateArrived;
+            Log.Information($"[MultiCharacterTour] {CurrentCharacterName}：AutoRetainer 走鈴結束（{(approachState == ApproachStateArrived ? "到了" : approachState == null ? "問不到狀態" : $"沒走到，狀態 {approachState}，原因見 AutoRetainer 的 [WorkshopBellApproach] 那行")}），重新找鈴。");
             return;
         }
 
@@ -781,19 +767,19 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
         if (scan == BellScan.OutOfReach && !approachRequested && Configuration.GetOrLoad().MultiCharTourApproachWorkshopBell)
         {
             approachRequested = true;
-            // 舊版 AR 沒有收尾專用端點(null)才退回舊端點;新版回 false 就是拒絕了,舊端點在收尾期間一樣會拒絕。
             var started = IPCManager.TryStartAutoRetainerWorkshopBellApproach();
-            approachViaPostprocessEndpoint = started != null;
-            if (started ?? IPCManager.TryEnqueueApproachWorkshopBell())
+            if (started == true)
             {
                 approachInFlight = true;
                 // 走路的時間不算進開鈴逾時：走路期間改看 ApproachWalkCapSeconds，走完（見上）再重置 phaseStartedAt。
                 approachStartedAt = DateTime.UtcNow;
                 phaseStartedAt = approachStartedAt;
-                Log.Information($"[MultiCharacterTour] {CurrentCharacterName}：鈴在 {lastNearestBellDistance:F1} 米外搆不到，請 AutoRetainer 走到工坊的鈴邊（{(approachViaPostprocessEndpoint ? "收尾專用端點" : "舊端點")}）。");
+                Log.Information($"[MultiCharacterTour] {CurrentCharacterName}：鈴在 {lastNearestBellDistance:F1} 米外搆不到，請 AutoRetainer 走到工坊的鈴邊。");
                 return;
             }
-            Log.Information($"[MultiCharacterTour] {CurrentCharacterName}：鈴在 {lastNearestBellDistance:F1} 米外搆不到，AutoRetainer 沒有接下走過去的請求（原因見 AutoRetainer 那行），照舊等。");
+            Log.Information(started == null
+                ? $"[MultiCharacterTour] {CurrentCharacterName}：鈴在 {lastNearestBellDistance:F1} 米外搆不到，問不到 AutoRetainer 的走鈴介面，照舊等。"
+                : $"[MultiCharacterTour] {CurrentCharacterName}：鈴在 {lastNearestBellDistance:F1} 米外搆不到，AutoRetainer 沒有接下走過去的請求（原因見 AutoRetainer 那行），照舊等。");
         }
 
         var sinceZoneChange = lastTerritoryChangeAt == DateTime.MinValue

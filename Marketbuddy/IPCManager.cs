@@ -186,44 +186,43 @@ namespace Marketbuddy
             }
         }
 
-        /// <summary>AutoRetainer 自己的任務鏈(或它正在等的 Lifestream)還在跑。讀不到一律當作沒在跑。</summary>
-        internal static bool IsAutoRetainerTaskChainBusy()
-        {
-            try
-            {
-                return Svc.PluginInterface.GetIpcSubscriber<bool>("AutoRetainer.PluginState.IsBusy").InvokeFunc();
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        /// <summary>請 AutoRetainer 走到公會工坊裡 20 米內、但搆不到的傳喚鈴旁(只移動，不開鈴)。
-        /// false＝什麼都沒排(不在工坊、鈴太遠、AR 在忙，或舊版 AR 沒有這個端點)。</summary>
-        internal static bool TryEnqueueApproachWorkshopBell()
-        {
-            try
-            {
-                return Svc.PluginInterface.GetIpcSubscriber<bool>("AutoRetainer.PluginState.EnqueueApproachWorkshopBell").InvokeFunc();
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
         /// <summary>AR 角色收尾期間專用的「走到工坊鈴邊」(AR 不經主工作佇列自己走、有時限)。
-        /// null＝問不到(舊版 AR 沒有這個端點、IPC 還沒好或型別對不上),呼叫端退回舊端點。</summary>
+        /// null＝問不到(AR 沒有這個端點、IPC 還沒好或型別對不上);沒有端點或型別對不上時每次載入在聊天欄提示一次。只在框架執行緒呼叫。</summary>
         internal static bool? TryStartAutoRetainerWorkshopBellApproach()
         {
             try
             {
                 return Svc.PluginInterface.GetIpcSubscriber<bool>("AutoRetainer.PluginState.StartWorkshopBellApproach").InvokeFunc();
             }
+            catch (Dalamud.Plugin.Ipc.Exceptions.IpcError)
+            {
+                NotifyBellApproachUnavailableOnce();
+                return null;
+            }
             catch
             {
                 return null;
+            }
+        }
+
+        /// <summary>第一個帶 <c>StartWorkshopBellApproach</c> 的我方 AutoRetainer 版本(給使用者看的提示用)。</summary>
+        internal const string BellApproachMinAutoRetainerVersion = "v7.30.0.17";
+
+        private static bool bellApproachUnavailableNotified;
+
+        private static void NotifyBellApproachUnavailableOnce()
+        {
+            if (bellApproachUnavailableNotified)
+                return;
+            bellApproachUnavailableNotified = true;
+            try
+            {
+                Svc.Log.Information($"[MultiCharacterTour] AutoRetainer 沒有 PluginState.StartWorkshopBellApproach(需要 {BellApproachMinAutoRetainerVersion} 以上),工坊裡搆不到的鈴不請它走過去;本次載入不再提示。");
+                Svc.ChatGui.Print("[Marketbuddy] Multi-character relisting: this AutoRetainer cannot walk to a Company Workshop summoning bell during the character hand-over, so a bell out of reach waits out the timeout and is skipped (needs AutoRetainer ?? or later).".Loc(BellApproachMinAutoRetainerVersion));
+            }
+            catch
+            {
+                // 提示失敗不影響巡迴:呼叫端照「問不到」處理。
             }
         }
 
