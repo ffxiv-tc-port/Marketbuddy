@@ -80,7 +80,7 @@
 - 新增全僱員重掛／下架巡迴、多角色重掛（搭配 AutoRetainer）、賣給商店、即時掛單面板與看盤欄位、「這一趟買了多少」面板、背包分揀。
 - 新增最近成交價定價、異常低價保護、壓價尾數捨到倍數、分身之間不互相跟價；新上架沒有比價資料時改用近期成交共識價或其他世界的一般掛單，都沒有才維持上限價，不再退回最低價。
 - 台服查價節流：上一件掛單很多時下一次查詢自動拉長間隔，避開伺服器拒絕。
-- 開放唯讀的市場快取查詢 IPC（`Marketbuddy.MarketCache.*`）與急停 IPC（`Marketbuddy.StopAll`）給別的插件；整合塔塔露誇獎與 GilDelta。
+- 開放唯讀的市場快取查詢 IPC（`Marketbuddy.MarketCache.*`）、打開行情查詢視窗的 IPC（`Marketbuddy.MarketLookup.Open`，參數是道具 id）與急停 IPC（`Marketbuddy.StopAll`）給別的插件；整合塔塔露誇獎與 GilDelta。
 - 介面寬度跟著 Dalamud 的字型大小放大；多處降低記憶體用量。
 
 ## 安裝

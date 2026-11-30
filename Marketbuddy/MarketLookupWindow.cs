@@ -57,6 +57,11 @@ namespace Marketbuddy
         private int factsRequested;
         private int disposed;
 
+        /// <summary>別的插件經 IPC 要開的道具 id（0＝沒有）；繪製執行緒取走後才動視窗狀態。</summary>
+        private long pendingOpenItem;
+
+        private bool focusPending;
+
         private uint dcWorldsFor = uint.MaxValue;
         private IReadOnlyList<(uint WorldId, string Name)> dcWorlds = [];
 
@@ -82,11 +87,16 @@ namespace Marketbuddy
             if (!string.IsNullOrWhiteSpace(search))
             {
                 query = search.Trim();
+                // 同一個查詢字再開一次也要重選（使用者可能已經點到別件）。
+                resultsFor = null;
                 autoSelectPending = true;
             }
 
             RequestFacts();
         }
+
+        /// <summary>任何執行緒都可呼叫：記下來，下一次繪製才打開視窗、選好這件並拉到最前面。</summary>
+        internal void RequestOpen(uint itemId) => Interlocked.Exchange(ref pendingOpenItem, itemId);
 
         private void RequestFacts() => Volatile.Write(ref factsRequested, 1);
 
@@ -144,8 +154,21 @@ namespace Marketbuddy
 
         public void Draw()
         {
+            var pending = (uint)Interlocked.Exchange(ref pendingOpenItem, 0);
+            if (pending != 0)
+            {
+                Open(pending.ToString());
+                focusPending = true;
+            }
+
             if (!Visible)
                 return;
+
+            if (focusPending)
+            {
+                focusPending = false;
+                ImGui.SetNextWindowFocus();
+            }
 
             var minSize = new Vector2(FontPx(560), FontPx(300));
             ImGui.SetNextWindowSize(new Vector2(FontPx(860), FontPx(480)), ImGuiCond.FirstUseEver);
