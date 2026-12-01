@@ -329,7 +329,7 @@ namespace Marketbuddy
 
             if (mode == TourMode.BagList)
             {
-                if (CollectBagTargets(out _).Count == 0)
+                if (CountTargets(false, mode, bag: true) == 0)
                 {
                     reason = "every retainer's market is full as far as Marketbuddy has seen".Loc();
                     return false;
@@ -339,13 +339,13 @@ namespace Marketbuddy
             }
 
             var applySkipList = mode == TourMode.Delist;
-            if (CollectTargets(applySkipList, mode).Count == 0)
+            if (CountTargets(applySkipList, mode, bag: false) == 0)
             {
                 // 🔑 「大家都沒東西掛」跟「有東西掛但全被你的跳過名單擋掉了」是**兩件事**，
                 // 講成同一句會讓使用者去找一個根本不存在的問題。名單擋掉的時候要指名是名單。
                 reason = IsReplenishLike(mode)
                     ? "no retainer has listings or items ticked to replenish".Loc()
-                    : applySkipList && CollectTargets(false).Count > 0
+                    : applySkipList && CountTargets(false, TourMode.Reprice, bag: false) > 0
                     ? "every retainer with listings is on your skip list".Loc()
                     : "no retainer has market listings".Loc();
                 return false;
@@ -559,14 +559,46 @@ namespace Marketbuddy
             var targets = new List<RetainerTarget>();
             foreach (var retainer in EnumerateRetainers())
             {
-                if (retainer.Listed == 0 && !(IsReplenishLike(mode) && WantsReplenish(retainer.RetainerId, 0)))
-                    continue;
-                if (applySkipList && IsSkippedByUser(retainer.RetainerId))
-                    continue;
-                targets.Add(retainer);
+                if (IsTourTarget(retainer.RetainerId, retainer.Listed, applySkipList, mode))
+                    targets.Add(retainer);
             }
 
             return targets;
+        }
+
+        private static bool IsTourTarget(ulong retainerId, int listed, bool applySkipList, TourMode mode)
+            => (listed != 0 || (IsReplenishLike(mode) && WantsReplenish(retainerId, 0))) &&
+               !(applySkipList && IsSkippedByUser(retainerId));
+
+        /// <summary>背包上架巡迴：依本插件看過的出售清單（含 <see cref="MarketFullMemory"/>）確知已滿的不去。</summary>
+        private static bool IsBagTarget(ulong retainerId, int listed, bool useSnapshots)
+            => !MarketSlots.KnownFull(RetainerSlotsReader.Of(retainerId, string.Empty, listed, useSnapshots).Listed,
+                RetainerMarketPrice.SlotCount);
+
+        /// <summary>
+        /// 有幾名僱員要去；判準同 <see cref="CollectTargets"/>／<see cref="CollectBagTargets"/>。
+        /// 按鈕每幀都靠 <see cref="CanStart"/> 問這個，所以只數、不建清單、不讀名字（零配置），當幀讀、不留指標。
+        /// </summary>
+        private static int CountTargets(bool applySkipList, TourMode mode, bool bag)
+        {
+            var retainerManager = RetainerManager.Instance();
+            if (retainerManager == null || !retainerManager->IsReady)
+                return 0;
+
+            var useSnapshots = bag && RetainerSlotsReader.SnapshotsUsable;
+            var n = 0;
+            var count = retainerManager->GetRetainerCount();
+            for (var i = 0u; i < count; i++)
+            {
+                var retainer = retainerManager->GetRetainerBySortedIndex(i);
+                if (retainer == null || retainer->RetainerId == 0 || !retainer->Available)
+                    continue;
+                if (bag ? IsBagTarget(retainer->RetainerId, retainer->MarketItemCount, useSnapshots)
+                        : IsTourTarget(retainer->RetainerId, retainer->MarketItemCount, applySkipList, mode))
+                    n++;
+            }
+
+            return n;
         }
 
         /// <summary>背包上架巡迴要去的僱員：依本插件看過的出售清單確知已滿的不去，有空位與不知道的都去（不看遊戲計數）。</summary>
@@ -574,12 +606,13 @@ namespace Marketbuddy
         {
             var all = EnumerateRetainers();
             var useSnapshots = RetainerSlotsReader.SnapshotsUsable;
-            var slots = new List<RetainerSlots>(all.Count);
-            foreach (var r in all)
-                slots.Add(RetainerSlotsReader.Of(r.RetainerId, r.Name, r.Listed, useSnapshots));
             var targets = new List<RetainerTarget>(all.Count);
-            foreach (var i in MarketSlots.PlanVisits(slots, RetainerMarketPrice.SlotCount))
-                targets.Add(all[i]);
+            foreach (var r in all)
+            {
+                if (IsBagTarget(r.RetainerId, r.Listed, useSnapshots))
+                    targets.Add(r);
+            }
+
             skippedFull = all.Count - targets.Count;
             return targets;
         }
@@ -589,7 +622,7 @@ namespace Marketbuddy
         /// 🔑 給多角色輪判斷「這個角色是不是根本沒東西要重掛」用：那是<b>完成</b>不是失敗，
         /// 而 <see cref="CanStart"/> 只給得出一句已經在地化的原因字串，比對字串會很脆。
         /// </summary>
-        internal static int CountRetainersWithListings() => CollectTargets(false).Count;
+        internal static int CountRetainersWithListings() => CountTargets(false, TourMode.Reprice, bag: false);
 
         /// <summary>補上架要不要去這名僱員：市場還有空位，而且使用者替他勾過道具。</summary>
         private static bool WantsReplenish(ulong retainerId, int listed)
