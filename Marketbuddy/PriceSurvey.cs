@@ -1736,11 +1736,14 @@ namespace Marketbuddy
                 $"去過 {visited}、排除 {offLimits}、Lifestream 去不了 {unreachable}、保留 {conf.PriceSurveySkipHours} 小時內已整份掃完 {fresh}。" +
                 $"逐世界：{detail}");
 
+            if (travelTargets.Count == 0 && unreachable > 0)
+                return "Lifestream says there is no other world you can travel to right now".Loc();
+            if (tourProxy)
+                return "this list has no world left to scan here (the other worlds are excluded, or were fully surveyed within the last ?? hour(s))"
+                    .Loc(conf.PriceSurveySkipHours);
             if (fresh > 0)
                 return "the other worlds were all fully surveyed within the last ?? hour(s) (the \"skip items already surveyed\" setting)"
                     .Loc(conf.PriceSurveySkipHours);
-            if (travelTargets.Count == 0 && unreachable > 0)
-                return "Lifestream says there is no other world you can travel to right now".Loc();
             return "every world you can travel to has been visited this round".Loc();
         }
 
