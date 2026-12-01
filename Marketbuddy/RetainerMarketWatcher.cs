@@ -618,6 +618,11 @@ namespace Marketbuddy
             // 「這個功能開始看之前就已經在架上」的東西寫暫定值的那一刻。
             RetainerListingAge.Observe(current);
 
+            // 放在 Commit 外面：內容跟基準線一樣時 Commit 提早返回，但這次讀取一樣比記憶新。
+            if (MarketFullMemory.TrySupersede(current.RetainerId, current.AtUtc, out var superseded))
+                Log.Information($"[Marketbuddy] 僱員銷售：「{current.RetainerName}」的出售清單讀到 {current.Listings.Count} 筆，" +
+                                $"取代 {(current.AtUtc - superseded.AtUtc).TotalSeconds:0} 秒前批次上架記下的「已滿（{superseded.Listed} 格）」");
+
             Commit(current);
         }
 

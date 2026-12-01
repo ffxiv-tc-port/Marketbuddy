@@ -1683,8 +1683,8 @@ namespace Marketbuddy
                 var retainer = retainerManager->GetRetainerBySortedIndex(i);
                 if (retainer == null || retainer->RetainerId == 0 || !retainer->Available || retainer->RetainerId == activeId)
                     continue;
-                var snapshot = useSnapshots ? RetainerMarketState.Get(retainer->RetainerId) : null;
-                peers.Add(new PeerRetainer(retainer->NameString, snapshot?.Listings.Count, snapshot?.AtUtc, retainer->MarketItemCount));
+                var slots = RetainerSlotsReader.Of(retainer->RetainerId, string.Empty, retainer->MarketItemCount, useSnapshots);
+                peers.Add(new PeerRetainer(retainer->NameString, slots.Listed, slots.RecordedAtUtc, retainer->MarketItemCount));
             }
 
             return peers;

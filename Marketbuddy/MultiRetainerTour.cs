@@ -952,7 +952,8 @@ namespace Marketbuddy
             }
 
             bagSkippedFull++;
-            Log.Information($"[BatchList] 背包上架巡迴：{target.Name} 依紀錄市場已滿（{slots.Listed}/{RetainerMarketPrice.SlotCount}），不拜訪");
+            Log.Information($"[BatchList] 背包上架巡迴：{target.Name} 依紀錄市場已滿（{slots.Listed}/{RetainerMarketPrice.SlotCount}，" +
+                            $"來源={(slots.FromFullMemory ? "批次上架當場數到已滿" : "出售清單快照")}），不拜訪");
             return false;
         }
 

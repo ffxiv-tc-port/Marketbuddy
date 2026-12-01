@@ -1324,6 +1324,14 @@ namespace Marketbuddy
             if (!full)
                 return false;
             Log.Information($"[BatchList] 市場已滿：已佔 {occupied}＋在途 {inFlight}／{capacity}");
+            // 只有容器本身數到滿才記：在途那幾件可能被遊戲拒絕，不算確定滿。
+            if (occupied >= capacity && runRetainerId != 0)
+            {
+                MarketFullMemory.Note(runRetainerId, occupied, DateTime.UtcNow);
+                Log.Information($"[BatchList] 記下「{BatchReprice.RetainerNameOf(runRetainerId)}」市場已滿（{occupied}/{capacity}，只放記憶體）：" +
+                                "背包上架巡迴依紀錄不再拜訪，直到再次看到這名僱員的出售清單");
+            }
+
             Stop("this retainer's market is full".Loc(), BatchListEnd.MarketFull);
             return true;
         }

@@ -9,9 +9,10 @@ namespace Marketbuddy
     /// <summary>
     /// 一名僱員市場格數的已知來源（都不發請求）。<paramref name="Listed"/>＝本插件看過的出售清單記下的掛單格數，null＝不知道；
     /// 記錄之後的賣出看不到，所以只會多算、不會少算。<paramref name="Counter"/>＝遊戲僱員清單上的計數，已知落後於上架，
-    /// 只放進滑鼠提示，不拿來判斷有沒有空位。
+    /// 只放進滑鼠提示，不拿來判斷有沒有空位。<paramref name="FromFullMemory"/>＝格數來自 <see cref="MarketFullMemory"/>（當場數到已滿、快照沒記到）。
     /// </summary>
-    internal readonly record struct RetainerSlots(ulong RetainerId, string Name, int? Listed, DateTime? RecordedAtUtc, int? Counter);
+    internal readonly record struct RetainerSlots(ulong RetainerId, string Name, int? Listed, DateTime? RecordedAtUtc, int? Counter,
+        bool FromFullMemory = false);
 
     internal static class MarketSlots
     {
