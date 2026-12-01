@@ -34,6 +34,7 @@ namespace Marketbuddy
             tourProxy = false;
             tourFull = true;
             tourByHost = byHost;
+            travelTargetsBuiltFor = uint.MaxValue; // 同自動續跑：每一輪重問 Lifestream。
             lastHalt = string.Empty;
             tourVisited.Clear();
             tourWorldsChanged = 0;

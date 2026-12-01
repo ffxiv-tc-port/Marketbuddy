@@ -462,6 +462,12 @@ internal static class Program
 
             var id = host.SendCommand(RemoteCommandKind.Start, "L1", [4029u, 4030u]);
             Check("accepted", WaitFor(() => host.LastCommandResult is { Ok: true } r && r.Id == id));
+
+            // 主機聊天欄的停止原因只採信照做之後才拍的狀態：序號要往上走，且讀到的是新的那份。
+            var atResult = host.LastCommandResult?.StatusSeq ?? long.MaxValue;
+            Check("result records status seq", atResult <= host.StatusSeq, $"{atResult} vs {host.StatusSeq}");
+            clientEp.Status = ClientStatus.Empty with { LoggedIn = true, Halt = "nothing left" };
+            Check("later status has a higher seq", WaitFor(() => host.StatusSeq > atResult && host.LatestStatus is { Halt: "nothing left" }));
         }
     }
 

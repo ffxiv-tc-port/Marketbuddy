@@ -162,6 +162,29 @@ namespace Marketbuddy
 
             ApplyHostWorlds();
             KickMerge(now);
+            AnnounceHelperHalt();
+        }
+
+        /// <summary>已經在聊天欄說過的那一則遠端開始／繼續的指令編號。</summary>
+        private int announcedHaltCommandId;
+
+        /// <summary>
+        /// 主機按了開始、對方也照做了，之後對方那一輪停下來（含一開始就沒得掃）：在主機聊天欄說一次原因。
+        /// 只看對方照做之後才拍的狀態，免得拿上一輪的停止原因冒充這一輪的。
+        /// 刻意不含「繼續」：對方續跑不一定重新武裝、不會清掉暫停時留下的原因。
+        /// </summary>
+        private void AnnounceHelperHalt()
+        {
+            var h = host;
+            if (h?.LastCommandResult is not { Ok: true } result || result.Id == announcedHaltCommandId ||
+                result.Kind is not (RemoteCommandKind.Start or RemoteCommandKind.FullStart))
+                return;
+            var seq = h.StatusSeq;
+            if (seq <= result.StatusSeq || h.LatestStatus is not { } s || s.RemoteControlled || s.Halt.Length == 0)
+                return;
+            announcedHaltCommandId = result.Id;
+            Log.Information($"{LogTag} 另一台這一輪停了（遠端指令 #{result.Id}）：{s.Halt}；狀態 {s.TourStep}/{s.TourMax} 個世界，世界={s.WorldName}。");
+            ChatGui.Print("[Marketbuddy] " + "The other computer stopped: ??".Loc(s.Halt));
         }
 
         /// <summary>設定（開關、埠、位址、金鑰）變了就重開對應的那一側。</summary>

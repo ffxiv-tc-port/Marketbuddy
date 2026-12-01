@@ -304,6 +304,11 @@ namespace Marketbuddy
         /// <summary>上一次建 <see cref="travelTargets"/> 時看到的排除清單修訂號。</summary>
         private int travelTargetsExclusionRevision = -1;
 
+        /// <summary>清單建出來是空的、而且是 Lifestream 說去不了：這個時刻之後再問一次。其餘情況＝不重問。</summary>
+        private DateTime travelTargetsRetryAt = DateTime.MaxValue;
+
+        private bool travelTargetsEmptyLogged;
+
         private bool lifestreamMissing;
 
         /// <summary>
@@ -1224,7 +1229,8 @@ namespace Marketbuddy
         /// </summary>
         private bool TravelTargetsAreFresh()
             => CurrentWorldId == travelTargetsBuiltFor &&
-               travelTargetsExclusionRevision == conf.WorldExclusionRevision;
+               travelTargetsExclusionRevision == conf.WorldExclusionRevision &&
+               !(travelTargets.Count == 0 && DateTime.UtcNow >= travelTargetsRetryAt);
 
         /// <summary>
         /// 重建「這裡去得了哪些世界」的下拉選單內容。
@@ -1237,6 +1243,7 @@ namespace Marketbuddy
             travelTargets.Clear();
             travelTargetsBuiltFor = currentWorldId;
             travelTargetsExclusionRevision = conf.WorldExclusionRevision;
+            travelTargetsRetryAt = DateTime.MaxValue;
             lifestreamMissing = false;
 
             var currentRow = PlayerState.CurrentWorld.ValueNullable;
@@ -1271,6 +1278,7 @@ namespace Marketbuddy
             dataCentreWorlds = everyWorld;
 
             // ② 再篩出「去得了、而且使用者沒排除」的。
+            var refused = 0;
             foreach (var (worldId, name) in everyWorld)
             {
                 if (worldId == currentWorldId)
@@ -1292,10 +1300,30 @@ namespace Marketbuddy
 
                 if (reachable == true)
                     travelTargets.Add((worldId, name));
+                else
+                    refused++;
             }
 
             travelTargets.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
+
+            // PlayerState 在登入讀圖時就有世界，Lifestream 要等角色真的出現才建世界清單；
+            // 太早問會全部回「去不了」，而這份清單要到換世界才重建。
+            if (travelTargets.Count == 0 && refused > 0)
+            {
+                travelTargetsRetryAt = DateTime.UtcNow.AddSeconds(TravelTargetsRetrySeconds);
+                if (!travelTargetsEmptyLogged)
+                    Log.Information($"[Marketbuddy] 巡檢：可前往世界清單是空的，Lifestream 對 {refused} 個沒排除的世界都說去不了" +
+                                    $"（可能剛登入、它還沒建好世界清單），{TravelTargetsRetrySeconds} 秒後再問。");
+                travelTargetsEmptyLogged = true;
+            }
+            else if (travelTargetsEmptyLogged && travelTargets.Count > 0)
+            {
+                travelTargetsEmptyLogged = false;
+                Log.Information($"[Marketbuddy] 巡檢：再問一次之後可前往世界有 {travelTargets.Count} 個。");
+            }
         }
+
+        private const int TravelTargetsRetrySeconds = 5;
 
         /// <summary>
         /// 🔴 <b>呼叫一次只換一次。</b>沒有重試、沒有排程。
@@ -1382,6 +1410,7 @@ namespace Marketbuddy
             tourProxy = proxy;
             tourFull = false;
             tourByHost = proxy;
+            travelTargetsBuiltFor = uint.MaxValue; // 每一輪用剛問過 Lifestream 的清單，不沿用登入時那一份。
             if (proxy)
                 lastHalt = string.Empty;
             tourVisited.Clear();
@@ -1629,7 +1658,7 @@ namespace Marketbuddy
 
             if (bestId == 0)
             {
-                DisarmTour("every world you can travel to has been visited this round".Loc());
+                DisarmTour(ExplainNoNextWorld());
                 return;
             }
 
@@ -1655,6 +1684,64 @@ namespace Marketbuddy
             StartTravelWatch(bestId);
             TourStatus = "Travelling to ?? (?? / ?? world(s) this round)".Loc(
                 bestName, tourWorldsChanged, tourMaxWorlds);
+        }
+
+        /// <summary>
+        /// 沒有下一個世界可去：逐世界把原因寫進 log（判斷順序與 <see cref="TourChooseNextWorld"/> 相同），
+        /// 回傳給使用者看的那一句。「去過」以外的原因要說出來，否則看起來像只掃了一個世界就壞掉。
+        /// </summary>
+        private string ExplainNoNextWorld()
+        {
+            var reachable = new HashSet<uint>();
+            foreach (var (id, _) in travelTargets)
+                reachable.Add(id);
+            int visited = 0, offLimits = 0, unreachable = 0, fresh = 0;
+            var now = DateTime.UtcNow;
+            var detail = new System.Text.StringBuilder();
+            foreach (var (worldId, name) in dataCentreWorlds)
+            {
+                string why;
+                if (tourVisited.Contains(worldId))
+                {
+                    visited++;
+                    why = "去過";
+                }
+                else if (IsWorldOffLimits(worldId, tourProxy))
+                {
+                    offLimits++;
+                    why = conf.IsWorldExcluded(worldId) ? "這台排除" : "主機排除或不在指定";
+                }
+                else if (!reachable.Contains(worldId))
+                {
+                    unreachable++;
+                    why = "Lifestream 說去不了";
+                }
+                else if (tourProxy && TryGetProxyWorld(worldId, out var row) && row.Completed)
+                {
+                    fresh++;
+                    why = $"{(now - row.AtUtc).TotalHours:0.0} 小時前整份掃完";
+                }
+                else
+                {
+                    why = "?";
+                }
+
+                if (detail.Length > 0)
+                    detail.Append('、');
+                detail.Append(name).Append('=').Append(why);
+            }
+
+            Log.Information(
+                $"[Marketbuddy] 巡檢自動續跑：沒有下一個世界可去{(tourProxy ? "（代掃）" : string.Empty)}：可前往清單 {travelTargets.Count} 個，" +
+                $"去過 {visited}、排除 {offLimits}、Lifestream 去不了 {unreachable}、保留 {conf.PriceSurveySkipHours} 小時內已整份掃完 {fresh}。" +
+                $"逐世界：{detail}");
+
+            if (fresh > 0)
+                return "the other worlds were all fully surveyed within the last ?? hour(s) (the \"skip items already surveyed\" setting)"
+                    .Loc(conf.PriceSurveySkipHours);
+            if (travelTargets.Count == 0 && unreachable > 0)
+                return "Lifestream says there is no other world you can travel to right now".Loc();
+            return "every world you can travel to has been visited this round".Loc();
         }
 
         /// <summary>

@@ -409,8 +409,16 @@ namespace Marketbuddy
         internal DateTime LastConnectedUtc { get; private set; } = DateTime.MinValue;
         internal DateTime LastDisconnectedUtc { get; private set; } = DateTime.MinValue;
         internal ClientStatus? LatestStatus { get; private set; }
+
+        private long statusSeq;
+
+        /// <summary>收過幾份狀態；先寫 <see cref="LatestStatus"/> 再加一，讀的一方先讀這個再讀狀態＝狀態不舊於這個序號。</summary>
+        internal long StatusSeq => Interlocked.Read(ref statusSeq);
+
         internal string LastListResult { get; private set; } = string.Empty;
-        internal (int Id, RemoteCommandKind Kind, bool Ok, string Why, DateTime AtUtc)? LastCommandResult { get; private set; }
+
+        /// <summary><c>StatusSeq</c>＝收到這則結果當下的狀態序號：序號比它大的狀態是對方照做之後才拍的。</summary>
+        internal (int Id, RemoteCommandKind Kind, bool Ok, string Why, DateTime AtUtc, long StatusSeq)? LastCommandResult { get; private set; }
 
         internal bool IsConnected
         {
@@ -718,6 +726,7 @@ namespace Marketbuddy
             {
                 case "status":
                     LatestStatus = LinkJson.ReadStatus(message);
+                    Interlocked.Increment(ref statusSeq);
                     return Task.FromResult(true);
                 case "list-result":
                 {
@@ -735,7 +744,7 @@ namespace Marketbuddy
                         throw new LinkProtocolException("bad-field");
                     var ok = message.Bool("ok");
                     var why = SurveyShare.CleanText(message.Str("why", 2048));
-                    LastCommandResult = (id, kind, ok, why, DateTime.UtcNow);
+                    LastCommandResult = (id, kind, ok, why, DateTime.UtcNow, StatusSeq);
                     endpoint.Log(ok
                         ? $"遠端指令 #{id} {LinkJson.KindName(kind)}：另一台已照做。"
                         : $"遠端指令 #{id} {LinkJson.KindName(kind)}：另一台拒絕（{why}）。");
