@@ -404,6 +404,12 @@ namespace Marketbuddy
             }
 
             Interlocked.Exchange(ref merging, 1);
+            StartMerge(batch, live, csvPath);
+        }
+
+        // 獨立成方法：lambda 捕獲的區域變數若留在 KickMerge，閉包會在 KickMerge 入口每幀配置一次。
+        private void StartMerge(List<MarketObservation> batch, PriceSurveyItemList? live, string? csvPath)
+        {
             Task.Run(() =>
             {
                 try
