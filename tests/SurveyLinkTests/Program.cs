@@ -64,6 +64,8 @@ internal static class Program
             Run(nameof(HostDropsDuringFullScanBackfillKeepsSales), HostDropsDuringFullScanBackfillKeepsSales);
             Run(nameof(TravelWatchSpotsAStalledTeleport), TravelWatchSpotsAStalledTeleport);
             Run(nameof(RemoteStartRefusedWhenWholeListIsFresh), RemoteStartRefusedWhenWholeListIsFresh);
+            Run(nameof(InterruptWatchSpeaksOnceOnlyWhenTheRoundIsGone), InterruptWatchSpeaksOnceOnlyWhenTheRoundIsGone);
+            Run(nameof(HelperReloadMidRoundNoticeOnceAndNoCommand), HelperReloadMidRoundNoticeOnceAndNoCommand);
         }
         finally
         {
@@ -1190,6 +1192,112 @@ internal static class Program
         off.Add(4029);
         off.Add(4030);
         Check("nothing scannable at all -> not this refusal", Ask() == null);
+    }
+
+    private static void InterruptWatchSpeaksOnceOnlyWhenTheRoundIsGone()
+    {
+        var idle = ClientStatus.Empty with { LoggedIn = true, WorldName = "鳳凰" };
+        var running = idle with { RemoteControlled = true, TourArmed = true, State = "running" };
+
+        var w = new HelperInterruptWatch();
+        Check("idle connection quiet", w.Observe(1, true, idle) == null);
+        Check("running quiet", w.Observe(1, true, running) == null);
+        Check("drop quiet", w.Observe(1, false, running) == null);
+        Check("new connection before status quiet", w.Observe(2, true, null) == null);
+        Check("round gone after reconnect -> notice", w.Observe(2, true, idle) == "鳳凰");
+        var again = 0;
+        for (var i = 0; i < 50; i++)
+            again += w.Observe(2, true, idle) != null ? 1 : 0;
+        Check("notice only once", again == 0, again.ToString());
+
+        w = new HelperInterruptWatch();
+        w.Observe(1, true, running);
+        w.Observe(1, false, running);
+        Check("blip, round carried on -> quiet", w.Observe(2, true, running) == null);
+        Check("later normal finish -> quiet", w.Observe(2, true, idle) == null);
+
+        w = new HelperInterruptWatch();
+        w.Observe(1, true, running);
+        w.Observe(1, false, running);
+        Check("round ended with its own reason -> quiet (that one is the halt notice)",
+            w.Observe(2, true, idle with { Halt = "done" }) == null);
+
+        w = new HelperInterruptWatch();
+        w.Observe(1, true, idle);
+        w.Observe(1, false, idle);
+        Check("idle drop and reconnect -> quiet", w.Observe(2, true, idle) == null);
+
+        w = new HelperInterruptWatch();
+        w.Observe(1, true, running);
+        Check("replaced connection without a visible gap -> notice", w.Observe(2, true, null) == null && w.Observe(2, true, idle) == "鳳凰");
+
+        w = new HelperInterruptWatch();
+        w.Observe(1, true, running);
+        w.Observe(1, false, running);
+        w.Reset();
+        Check("reset forgets the old host", w.Observe(1, true, idle) == null);
+    }
+
+    private static void HelperReloadMidRoundNoticeOnceAndNoCommand()
+    {
+        var (host, _, client, clientEp) = Paired();
+        using (host)
+        {
+            var commands = 0;
+            clientEp.OnCommand = _ =>
+            {
+                Interlocked.Increment(ref commands);
+                return null;
+            };
+            clientEp.Status = ClientStatus.Empty with { LoggedIn = true, WorldName = "鳳凰", RemoteControlled = true, State = "running" };
+            var watch = new HelperInterruptWatch();
+            var notices = new List<string>();
+            void Pump()
+            {
+                var serial = host.ConnectionSerial;
+                if (watch.Observe(serial, host.IsConnected, host.LatestStatus) is { } world)
+                    notices.Add(world);
+            }
+
+            Check("running status seen", WaitFor(() =>
+            {
+                Pump();
+                return host.LatestStatus is { RemoteControlled: true };
+            }));
+            var serialBefore = host.ConnectionSerial;
+
+            // 第二台插件更新重載：舊連線收掉，新的一份（同一把金鑰）連回來時那一輪已經不在。
+            var key = clientEp.Key;
+            client.Dispose();
+            WaitFor(() =>
+            {
+                Pump();
+                return !host.IsConnected;
+            });
+            var reborn = new FakeEndpoint(NewDir()) { Key = key };
+            reborn.OnCommand = _ =>
+            {
+                Interlocked.Increment(ref commands);
+                return null;
+            };
+            reborn.Status = ClientStatus.Empty with { LoggedIn = true, WorldName = "鳳凰" };
+            using var client2 = new SurveyLinkClient(reborn, new IPEndPoint(IPAddress.Loopback, host.Port));
+            client2.Start();
+            Check("notice after reconnect", WaitFor(() =>
+            {
+                Pump();
+                return notices.Count > 0;
+            }, 8000), $"connected={host.IsConnected}");
+            Check("new connection has a new serial", host.ConnectionSerial > serialBefore);
+            for (var i = 0; i < 30; i++)
+            {
+                Pump();
+                Thread.Sleep(20);
+            }
+
+            Check("notice exactly once, names the world", notices.Count == 1 && notices[0] == "鳳凰", string.Join(",", notices));
+            Check("no command was sent to either side", Volatile.Read(ref commands) == 0 && host.LastCommandResult == null);
+        }
     }
 
     // =====================================================================

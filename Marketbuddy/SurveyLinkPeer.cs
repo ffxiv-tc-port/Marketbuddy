@@ -415,6 +415,11 @@ namespace Marketbuddy
         /// <summary>收過幾份狀態；先寫 <see cref="LatestStatus"/> 再加一，讀的一方先讀這個再讀狀態＝狀態不舊於這個序號。</summary>
         internal long StatusSeq => Interlocked.Read(ref statusSeq);
 
+        private long connectionSerial;
+
+        /// <summary>每認證一條新連線加一；先清 <see cref="LatestStatus"/> 再加，讀的一方先讀這個再讀狀態＝不會拿上一條連線的狀態冒充。</summary>
+        internal long ConnectionSerial => Interlocked.Read(ref connectionSerial);
+
         internal string LastListResult { get; private set; } = string.Empty;
 
         /// <summary><c>StatusSeq</c>＝收到這則結果當下的狀態序號：序號比它大的狀態是對方照做之後才拍的。</summary>
@@ -567,6 +572,7 @@ namespace Marketbuddy
                 ClientAddress = address;
                 LastConnectedUtc = DateTime.UtcNow;
                 LatestStatus = null;
+                Interlocked.Increment(ref connectionSerial);
                 await session.SendAsync(LinkJson.Build("welcome"), cts.Token).ConfigureAwait(false);
                 endpoint.Log($"另一台已連上：{address}{(replaced != null ? "（取代先前那條連線）" : string.Empty)}。");
 

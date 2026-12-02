@@ -163,6 +163,36 @@ namespace Marketbuddy
             ApplyHostWorlds();
             KickMerge(now);
             AnnounceHelperHalt();
+            AnnounceHelperInterrupted();
+        }
+
+        private readonly HelperInterruptWatch interruptWatch = new();
+        private SurveyLinkHost? interruptWatchHost;
+
+        /// <summary>
+        /// 另一台在主機交辦的一輪途中斷線、重連後那一輪已經不在：主機聊天欄提示一次。
+        /// 🔴 只提示，絕不自動重送開始（市場自動化禁止事件驅動的自動接手）。
+        /// </summary>
+        private void AnnounceHelperInterrupted()
+        {
+            var h = host;
+            if (h == null)
+                return;
+            if (!ReferenceEquals(h, interruptWatchHost))
+            {
+                interruptWatchHost = h;
+                interruptWatch.Reset();
+            }
+
+            var serial = h.ConnectionSerial;
+            var world = interruptWatch.Observe(serial, h.IsConnected, h.LatestStatus);
+            if (world == null)
+                return;
+            var shown = world.Length > 0 ? world : "?";
+            Log.Information($"{LogTag} 另一台在主機交辦的一輪途中斷線，重連後那一輪已經不在（世界={shown}）；只提示，不自動重送開始。");
+            ChatGui.Print("[Marketbuddy] " +
+                          "The other computer's round was interrupted on ?? (it disconnected, and the round was gone when it came back). To carry on, press start again here."
+                              .Loc(shown));
         }
 
         /// <summary>已經在聊天欄說過的那一則遠端開始／繼續的指令編號。</summary>

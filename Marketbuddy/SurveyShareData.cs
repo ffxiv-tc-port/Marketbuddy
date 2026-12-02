@@ -371,4 +371,72 @@ namespace Marketbuddy
             return fresh.Count > 0 ? fresh : null;
         }
     }
+
+    /// <summary>
+    /// 主機側：另一台在主機交辦的一輪（代掃或全市場）途中斷線，重連後那一輪已經不在，就回一次那個世界名（提示用）。
+    /// 🔴 只回文字、不碰連線：市場自動化禁止事件驅動的自動接手，要接續一律由使用者再按開始。
+    /// 單執行緒（framework）呼叫，不加鎖。
+    /// </summary>
+    internal sealed class HelperInterruptWatch
+    {
+        private long seenConnection = -1;
+        private bool running;
+        private string runningWorld = string.Empty;
+        private bool pending;
+        private string pendingWorld = string.Empty;
+
+        /// <param name="connection">連線序號（每條新連線不同）。</param>
+        /// <param name="status">這條連線收到的最新狀態；新連線還沒送狀態時為 null。</param>
+        /// <returns>要提示的世界名（空字串＝不知道）；null＝這一格沒事。</returns>
+        internal string? Observe(long connection, bool connected, ClientStatus? status)
+        {
+            if (connection != seenConnection)
+            {
+                seenConnection = connection;
+                MarkInterrupted();
+            }
+
+            if (!connected)
+            {
+                MarkInterrupted();
+                return null;
+            }
+
+            if (status == null)
+                return null;
+
+            if (pending)
+            {
+                pending = false;
+                // 停下時帶了原因＝那一輪是自己收場的（交給「另一台停了」那則），不是斷線弄丟的。
+                if (!status.RemoteControlled && status.Halt.Length == 0)
+                {
+                    running = false;
+                    return pendingWorld;
+                }
+            }
+
+            running = status.RemoteControlled;
+            if (running)
+                runningWorld = status.WorldName;
+            return null;
+        }
+
+        /// <summary>換了一個主機物件（關掉再開）：舊的連線序號不再有意義，從頭看。</summary>
+        internal void Reset()
+        {
+            seenConnection = -1;
+            running = false;
+            pending = false;
+        }
+
+        private void MarkInterrupted()
+        {
+            if (!running)
+                return;
+            running = false;
+            pending = true;
+            pendingWorld = runningWorld;
+        }
+    }
 }
