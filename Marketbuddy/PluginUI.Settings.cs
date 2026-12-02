@@ -53,6 +53,7 @@ namespace Marketbuddy
             }
 
             DrawIpcLockNotice();
+            DrawShowAllDescriptionsToggle();
 
             var navWidth = 0f;
             foreach (var page in SettingsPages)
@@ -83,27 +84,118 @@ namespace Marketbuddy
             ImGui.TextUnformatted(SettingsPages[page].Loc());
             ImGui.Separator();
             ImGui.Spacing();
-            switch (page)
+            helpInline = true;
+            helpShowAll = conf.ShowAllDescriptions;
+            try
             {
-                case 0: DrawPriceSettingsTab(); break;
-                case 1: DrawListingSettingsPage(); break;
-                case 2: DrawRelistPricingPage(); break;
-                case 3: DrawPriceSafeguardsPage(); break;
-                case 4: DrawTourSettingsPage(); break;
-                case 5: DrawDelistSettingsTab(); break;
-                case 6: DrawClearOutTab(); break;
-                case 7: DrawPanelSettingsTab(); break;
-                case 8: DrawSurveyAndDiagnosticsPage(); break;
+                switch (page)
+                {
+                    case 0: DrawPriceSettingsTab(); break;
+                    case 1: DrawListingSettingsPage(); break;
+                    case 2: DrawRelistPricingPage(); break;
+                    case 3: DrawPriceSafeguardsPage(); break;
+                    case 4: DrawTourSettingsPage(); break;
+                    case 5: DrawDelistSettingsTab(); break;
+                    case 6: DrawClearOutTab(); break;
+                    case 7: DrawPanelSettingsTab(); break;
+                    case 8: DrawSurveyAndDiagnosticsPage(); break;
+                }
+            }
+            finally
+            {
+                helpInline = false;
+                helpShowAll = false;
             }
         }
 
-        /// <summary>列尾的「(?)」：長說明收進滑鼠提示，<paramref name="more"/> 另起一段。放不下就換到下一行。</summary>
+        // 只在設定頁內為真：面板的「選項」彈出框共用同一批 HelpMarker，那裡會自動撐寬，照舊只給滑鼠提示。
+        private static bool helpInline;
+        private static bool helpShowAll;
+
+        // 單段展開只存記憶體（鍵＝說明全文，同一段字在兩處會一起展開）；要常駐展開用「顯示全部說明」。
+        private static readonly HashSet<string> ExpandedHelp = new(StringComparer.Ordinal);
+
+        /// <summary>設定視窗頂端靠右的「顯示全部說明」。</summary>
+        private void DrawShowAllDescriptionsToggle()
+        {
+            var label = "Show all descriptions".Loc();
+            var width = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize(label).X;
+            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0f, ImGui.GetContentRegionAvail().X - width));
+            if (ImGui.Checkbox(label + "##mbshowallhelp", ref conf.ShowAllDescriptions))
+                conf.Save();
+            if (ImGui.IsItemHovered())
+                WrappedTooltip(
+                    "Ticked: every description in this window is shown in full under its setting.\nUnticked: hover the (?) to read it, or click it to keep that one open until the game is restarted.\nThis option is saved."
+                        .Loc());
+        }
+
+        /// <summary>
+        /// 列尾的「(?)」：長說明收進滑鼠提示，<paramref name="more"/> 另起一段。放不下就換到下一行。
+        /// 設定頁內點一下會在下一行展開全文；勾「顯示全部說明」時不畫「(?)」、直接展開。
+        /// </summary>
         private static void HelpMarker(string text, string? more = null)
         {
+            if (helpInline && helpShowAll)
+            {
+                InlineHelpText(text, more, true);
+                return;
+            }
+
             SameLineIfFits(ImGui.CalcTextSize("(?)").X);
             ImGui.TextDisabled("(?)");
-            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            var open = helpInline && ExpandedHelp.Contains(text);
+            HelpToggleInteraction(text, more, open);
+            if (open)
+                InlineHelpText(text, more, true);
+        }
+
+        /// <summary>
+        /// 獨占一行的固定說明：平常收成「(?) 說明」，滑鼠移上看全文、點一下展開；勾「顯示全部說明」時直接畫全文。
+        /// 只給設定頁內用（彈出框裡照舊用 <see cref="HelpMarker"/>）。
+        /// </summary>
+        private static void HelpLine(string text)
+        {
+            if (helpShowAll)
+            {
+                InlineHelpText(text, null, false);
+                return;
+            }
+
+            var open = ExpandedHelp.Contains(text);
+            ImGui.TextDisabled(open ? "(?) Hide description".Loc() : "(?) Description".Loc());
+            HelpToggleInteraction(text, null, open);
+            if (open)
+                InlineHelpText(text, null, true);
+        }
+
+        /// <summary>剛畫好的「(?)」的滑鼠互動：收起時給提示；設定頁內點一下切換展開。停用區段裡也要有反應。</summary>
+        private static void HelpToggleInteraction(string text, string? more, bool open)
+        {
+            if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                return;
+            if (!open)
                 WrappedTooltip(text, more);
+            if (!helpInline)
+                return;
+            ImGui.SetMouseCursor(ImGuiMouseCursor.Hand);
+            // 停用區段裡 IsItemClicked 恆為假，所以自己判點擊。
+            if (ImGui.IsMouseClicked(ImGuiMouseButton.Left) && !ExpandedHelp.Remove(text))
+                ExpandedHelp.Add(text);
+        }
+
+        /// <summary>展開的說明：灰字、在可用寬度內換行；停用（或淡化）區段裡也全亮。</summary>
+        private static void InlineHelpText(string text, string? more, bool indent)
+        {
+            var indentWidth = indent ? FontPx(26) : 0f;
+            if (indent) ImGui.Indent(indentWidth);
+            ImGui.PushStyleVar(ImGuiStyleVar.Alpha, 1f);
+            ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudGrey);
+            ImGui.TextWrapped(text);
+            if (more != null)
+                ImGui.TextWrapped(more);
+            ImGui.PopStyleColor();
+            ImGui.PopStyleVar();
+            if (indent) ImGui.Unindent(indentWidth);
         }
 
         /// <summary>會自動換行的滑鼠提示；停用（或淡化）區段裡打開也要全亮。</summary>

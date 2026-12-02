@@ -104,11 +104,9 @@ namespace Marketbuddy
                 return;
 
             DrawNestIndicator(1);
-            ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudGrey);
-            ImGui.TextWrapped(
+            HelpLine(
                 "Ticked retainers are never visited by \"Delist all retainers\" - keep the ones you want selling high-value goods here. This only affects the delist tour: relisting still visits them, otherwise their prices would slowly go stale, and \"Delist this retainer\" still works when you are standing at that retainer, because that is an explicit instruction about that one retainer."
                     .Loc());
-            ImGui.PopStyleColor();
 
             var retainers = MultiRetainerTour.EnumerateRetainers();
             if (retainers.Count == 0)

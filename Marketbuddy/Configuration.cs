@@ -644,6 +644,9 @@ namespace Marketbuddy
         /// </summary>
         public Vector2 MarketBuyPanelOffset = new Vector2(4, 0);
 
+        /// <summary>設定視窗頂端「顯示全部說明」：<b>預設關</b>＝說明照舊收在「(?)」裡（滑鼠移上看、點一下展開單一段）。</summary>
+        public bool ShowAllDescriptions = false;
+
         /// <summary><see cref="IPluginConfiguration"/> 介面要求的欄位；目前沒有任何遷移讀它。</summary>
         public int Version { get; set; } = 0;
 

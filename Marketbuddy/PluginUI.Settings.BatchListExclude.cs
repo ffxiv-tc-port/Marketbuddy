@@ -21,6 +21,14 @@ namespace Marketbuddy
             DrawNestIndicator(1);
             var set = conf.BatchListExcludedItems;
             ImGui.TextUnformatted(DrawText.Loc("Never auto-listed: ?? item(s)", set.Count));
+            // 「全部移除」排在「(?)」前面：說明展開時占掉下面幾行，接在它後面的按鈕會跑到段落尾。
+            var removeAll = false;
+            if (set.Count > 0)
+            {
+                ImGui.SameLine();
+                removeAll = ImGui.SmallButton(DrawText.Concat("Remove all".Loc(), "##mbbatchexcludeall"));
+            }
+
             HelpMarker(
                 "Items you marked with \"Don't auto-list\" in the batch listing panel. Batch listing, \"Replenish all retainers\" and \"Tidy up this character\" skip them (NQ and HQ), even if they were ticked before. Quick listing and listing by hand are not affected. Removing an item here brings back the ticks you had for it."
                     .Loc());
@@ -30,8 +38,7 @@ namespace Marketbuddy
                 return;
             }
 
-            ImGui.SameLine();
-            if (ImGui.SmallButton(DrawText.Concat("Remove all".Loc(), "##mbbatchexcludeall")))
+            if (removeAll)
             {
                 BatchListExclusions.Clear();
                 return;
