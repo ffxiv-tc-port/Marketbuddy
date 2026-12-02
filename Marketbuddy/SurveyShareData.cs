@@ -344,5 +344,31 @@ namespace Marketbuddy
                 return canStartReason;
             return null;
         }
+
+        /// <summary>
+        /// 遠端開始一輪之前：這台能掃的世界（站的世界＋可前往的，去掉不可掃的）是不是全都在保留時數內整份掃過這份清單。
+        /// 是＝回那些世界與距今幾小時（拒絕原因用）；否則 null。「整份掃過」的判準與代掃挑下一個世界相同。
+        /// 🔑 不知道就不拒：保留時數 0、可前往清單是空的、任一能掃的世界沒有整份掃過的紀錄，都回 null。
+        /// </summary>
+        internal static List<(string Name, double HoursAgo)>? RemoteListAllFresh(
+            uint currentWorldId, string currentWorldName, IReadOnlyList<(uint WorldId, string Name)> travelTargets,
+            Func<uint, bool> offLimits, Func<uint, SurveyWorldRow?> progress, int skipHours, DateTime nowUtc)
+        {
+            if (skipHours <= 0 || currentWorldId == 0 || travelTargets.Count == 0)
+                return null;
+            var window = TimeSpan.FromHours(skipHours);
+            var fresh = new List<(string, double)>();
+            for (var i = -1; i < travelTargets.Count; i++)
+            {
+                var (id, name) = i < 0 ? (currentWorldId, currentWorldName) : travelTargets[i];
+                if (offLimits(id))
+                    continue;
+                if (progress(id) is not { Completed: true } row || nowUtc - row.AtUtc >= window)
+                    return null;
+                fresh.Add((name, Math.Max(0, (nowUtc - row.AtUtc).TotalHours)));
+            }
+
+            return fresh.Count > 0 ? fresh : null;
+        }
     }
 }

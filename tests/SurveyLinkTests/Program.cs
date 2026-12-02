@@ -63,6 +63,7 @@ internal static class Program
             Run(nameof(FullStartNeedsCapabilityAndUnknownKindNeverRuns), FullStartNeedsCapabilityAndUnknownKindNeverRuns);
             Run(nameof(HostDropsDuringFullScanBackfillKeepsSales), HostDropsDuringFullScanBackfillKeepsSales);
             Run(nameof(TravelWatchSpotsAStalledTeleport), TravelWatchSpotsAStalledTeleport);
+            Run(nameof(RemoteStartRefusedWhenWholeListIsFresh), RemoteStartRefusedWhenWholeListIsFresh);
         }
         finally
         {
@@ -1146,6 +1147,49 @@ internal static class Program
         w.Start(T0, 4030);
         w.Tick(T0.AddSeconds(1), true, 4029, false, false);
         Check("never busy still fails fast", w.Tick(T0.AddSeconds(9), true, 4029, false, false) == TravelWatch.Result.NotStarted);
+    }
+
+    private static void RemoteStartRefusedWhenWholeListIsFresh()
+    {
+        var now = T0.AddDays(3);
+        var rows = new Dictionary<uint, SurveyWorldRow>();
+        void Done(uint id, double hoursAgo, bool completed = true)
+            => rows[id] = new SurveyWorldRow(now.AddHours(-hoursAgo), id, "w" + id, 0, "imported", 800, completed ? 800 : 400, completed);
+        SurveyWorldRow? Get(uint id) => rows.TryGetValue(id, out var r) ? r : null;
+        (uint, string)[] targets = [(4029, "伊弗利特"), (4030, "迦樓羅"), (4031, "利維坦")];
+        var off = new HashSet<uint> { 4031 };
+        List<(string Name, double HoursAgo)>? Ask(int skip = 12, IReadOnlyList<(uint, string)>? t = null, uint current = 4028)
+            => SurveyShare.RemoteListAllFresh(current, "拉姆", t ?? targets, off.Contains, Get, skip, now);
+
+        Done(4028, 1);
+        Done(4029, 5.8);
+        Done(4030, 11.9);
+        var fresh = Ask();
+        Check("all scannable fresh -> refuse", fresh is { Count: 3 }, fresh?.Count.ToString() ?? "null");
+        Check("refusal names the worlds, skips off-limits", fresh != null && fresh[0].Name == "拉姆" && fresh[2].Name == "迦樓羅"
+                                                           && !fresh.Exists(f => f.Name == "利維坦"));
+        Check("refusal carries hours", fresh != null && Math.Abs(fresh[1].HoursAgo - 5.8) < 0.01);
+
+        Check("skip hours 0 -> never refuse", Ask(skip: 0) == null);
+        Check("travel list unknown -> never refuse", Ask(t: []) == null);
+        Check("no current world -> never refuse", Ask(current: 0) == null);
+
+        Done(4030, 12);
+        Check("exactly at the window edge counts as stale", Ask() == null);
+        Done(4030, 11.9, completed: false);
+        Check("partial world -> accept", Ask() == null);
+        rows.Remove(4030);
+        Check("never scanned world -> accept", Ask() == null);
+
+        Done(4030, 2);
+        Done(4028, 30);
+        Check("stale current world -> accept", Ask() == null);
+        off.Add(4028);
+        var awayFromHome = Ask();
+        Check("current world off-limits, rest fresh -> refuse", awayFromHome is { Count: 2 } && !awayFromHome.Exists(f => f.Name == "拉姆"));
+        off.Add(4029);
+        off.Add(4030);
+        Check("nothing scannable at all -> not this refusal", Ask() == null);
     }
 
     // =====================================================================

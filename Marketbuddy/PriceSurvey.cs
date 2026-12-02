@@ -804,7 +804,9 @@ namespace Marketbuddy
         /// 這個世界這一輪不能掃。本機的排除清單永遠算數；代掃另外加上主機的排除清單，
         /// 以及主機指定了世界時「不在指定裡的」。
         /// </summary>
-        private bool IsWorldOffLimits(uint worldId, bool proxy)
+        private bool IsWorldOffLimits(uint worldId, bool proxy) => IsWorldOffLimits(worldId, proxy, remoteAssignedWorlds);
+
+        private bool IsWorldOffLimits(uint worldId, bool proxy, HashSet<uint> assigned)
         {
             if (conf.IsWorldExcluded(worldId))
                 return true;
@@ -812,7 +814,7 @@ namespace Marketbuddy
                 return false;
             if (remoteList != null && remoteList.ExcludedWorlds.Contains(worldId))
                 return true;
-            return remoteAssignedWorlds.Count > 0 && !remoteAssignedWorlds.Contains(worldId);
+            return assigned.Count > 0 && !assigned.Contains(worldId);
         }
 
         // =====================================================================
@@ -890,7 +892,10 @@ namespace Marketbuddy
                     var block = RemoteStartBlockText(command.ListId);
                     if (block != null)
                         return block;
-                    remoteAssignedWorlds = new HashSet<uint>(command.Worlds);
+                    var assigned = new HashSet<uint>(command.Worlds);
+                    if (RemoteListAllFreshText(assigned) is { } fresh)
+                        return fresh;
+                    remoteAssignedWorlds = assigned;
                     ArmTour(true);
                     return tourArmed ? null : TourStatus;
                 }
@@ -955,6 +960,46 @@ namespace Marketbuddy
                 canArm,
                 canStart);
             return block is "consent" or "list" ? RemoteBlockText(block) : block;
+        }
+
+        /// <summary>
+        /// 遠端開始：這台能掃的世界都在保留時數內整份掃過這份清單＝拒絕並說是哪些世界（否則照做之後會一收到就收場）。
+        /// 可前往清單還沒為站的世界建好＝不知道，不拒。主機自己按開始不經過這裡。
+        /// </summary>
+        private string? RemoteListAllFreshText(HashSet<uint> assigned)
+        {
+            if (!TravelTargetsAreFresh())
+                return null;
+            var fresh = SurveyShare.RemoteListAllFresh(
+                CurrentWorldId,
+                CurrentWorldName,
+                travelTargets,
+                id => IsWorldOffLimits(id, true, assigned),
+                id => TryGetProxyWorld(id, out var row) ? row : (SurveyWorldRow?)null,
+                conf.PriceSurveySkipHours,
+                DateTime.UtcNow);
+            if (fresh == null)
+                return null;
+
+            var names = new System.Text.StringBuilder();
+            var detail = new System.Text.StringBuilder();
+            foreach (var (name, hours) in fresh)
+            {
+                if (names.Length > 0)
+                {
+                    names.Append('、');
+                    detail.Append('、');
+                }
+
+                names.Append(name);
+                detail.Append(name).Append('=').Append(hours.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)).Append(" 小時前");
+            }
+
+            Log.Information(
+                $"[Marketbuddy] [巡檢連線] 遠端開始拒絕：這台能掃的 {fresh.Count} 個世界都在保留 {conf.PriceSurveySkipHours} 小時內整份掃過這份清單" +
+                $"（{detail}）；沒有武裝、沒有開始任何事。");
+            return "every world this computer can scan (??) was already fully surveyed for this list within the last ?? hour(s) (the \"skip items already surveyed\" setting)"
+                .Loc(names.ToString(), conf.PriceSurveySkipHours);
         }
 
         private static string RemoteBlockText(string code) => code == "consent"
