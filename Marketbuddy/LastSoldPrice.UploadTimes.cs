@@ -95,6 +95,7 @@ namespace Marketbuddy
 
                     if (!response.IsSuccessStatusCode)
                     {
+                        NoteUploadTimesFailure();
                         Stats.Failed();
                         return (null, $"HTTP {(int)response.StatusCode}");
                     }
@@ -114,9 +115,14 @@ namespace Marketbuddy
             }
             catch (Exception e)
             {
+                NoteUploadTimesFailure();
                 Stats.Failed();
                 return (null, e.GetType().Name);
             }
         }
+
+        /// <summary>與歷史賣出價、看盤共用同一個退避：Universalis 回 429／5xx 或連不上之後，所有查詢都先讓一段時間。</summary>
+        private static void NoteUploadTimesFailure()
+            => Interlocked.Exchange(ref backoffUntilTicks, DateTime.UtcNow.AddMilliseconds(FailureBackoffMs).Ticks);
     }
 }
