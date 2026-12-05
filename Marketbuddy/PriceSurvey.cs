@@ -1404,7 +1404,7 @@ namespace Marketbuddy
                 return false;
             }
 
-            if (AutoRetainerBridge.IsBusy)
+            if (AutoRetainerBusyForSurvey)
             {
                 TravelStatus = "AutoRetainer is busy (or MultiMode is enabled), stop it first".Loc();
                 return false;
@@ -1938,9 +1938,15 @@ namespace Marketbuddy
         /// 開始、接續、自動續跑共用的四道：AutoRetainer 在跑、重掛中、下架中、沒登入。回 true＝擋下（<paramref name="reason"/> 是給使用者看的一句話）。
         /// 🔴 每一幀都被繪製執行緒呼叫（按鈕要不要變灰），所以只讀 framework 執行緒拍好的快照，不直接碰 PlayerState 的原生指標。
         /// </summary>
+        /// <summary>
+        /// AutoRetainer 忙，或正在等多角色巡迴做完角色收尾（<see cref="AutoRetainerBridge.ExternalDriveActive"/>）。
+        /// 🔑 後者 <see cref="AutoRetainerBridge.IsBusy"/> 刻意回 false（讓巡迴自己的閘門讓開），但巡檢不是那段交接的一部分，照樣要讓。
+        /// </summary>
+        private static bool AutoRetainerBusyForSurvey => AutoRetainerBridge.IsBusy || AutoRetainerBridge.ExternalDriveActive;
+
         private bool BlockedByOtherWork(out string reason)
         {
-            if (AutoRetainerBridge.IsBusy)
+            if (AutoRetainerBusyForSurvey)
             {
                 reason = "AutoRetainer is busy (or MultiMode is enabled), stop it first".Loc();
                 return true;
@@ -2031,7 +2037,7 @@ namespace Marketbuddy
                 return true;
             }
 
-            if (AutoRetainerBridge.IsBusy)
+            if (AutoRetainerBusyForSurvey)
             {
                 reason = "AutoRetainer started working, the survey stands down".Loc();
                 return true;
