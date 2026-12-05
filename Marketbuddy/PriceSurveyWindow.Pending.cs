@@ -1,12 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
-using System.Threading.Tasks;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Colors;
-using Lumina.Excel.Sheets;
 using Marketbuddy.Common;
-using static Marketbuddy.Common.ImGuiEx;
 
 namespace Marketbuddy
 {
