@@ -297,6 +297,7 @@ namespace Marketbuddy
             released = true;
 
             Safe(() => fleetStopIpc?.Dispose());
+            Safe(Common.CsvLoadRetry.CancelAll);
             Safe(() => marketLookupMenu?.Dispose());
             Safe(() => marketLookupIpc?.Dispose());
             Safe(() => IPCManager.Shutdown());

@@ -36,6 +36,49 @@ namespace Marketbuddy.Common
         }
     }
 
+    /// <summary>
+    /// 會整份重寫的紀錄檔「讀不到」時的重讀節奏（測試可以改小）。
+    /// 🔴 讀到之前不標成已載入、不整份重寫：把讀失敗當成空紀錄再存檔，就是拿空的蓋掉原檔。
+    /// </summary>
+    internal static class CsvLoadRetry
+    {
+        internal static TimeSpan FirstDelay = TimeSpan.FromSeconds(10);
+        internal static TimeSpan MaxDelay = TimeSpan.FromSeconds(60);
+
+        private static readonly CancellationTokenSource Stop = new();
+
+        /// <summary>第 <paramref name="failures"/> 次失敗之後隔多久再讀（每次加倍、封頂）。</summary>
+        internal static TimeSpan DelayAfter(int failures)
+        {
+            var ms = FirstDelay.TotalMilliseconds * Math.Pow(2, Math.Clamp(failures - 1, 0, 16));
+            return TimeSpan.FromMilliseconds(Math.Min(ms, MaxDelay.TotalMilliseconds));
+        }
+
+        /// <summary>隔一段時間在執行緒池上再呼叫 <paramref name="reload"/>；插件卸載後（<see cref="CancelAll"/>）不再呼叫。</summary>
+        internal static void Schedule(int failures, Action reload)
+        {
+            var token = Stop.Token;
+            Task.Delay(DelayAfter(failures), token).ContinueWith(t =>
+            {
+                if (!t.IsCanceled)
+                    reload();
+            }, TaskScheduler.Default);
+        }
+
+        /// <summary>插件卸載時呼叫：排著的重讀全部作廢。</summary>
+        internal static void CancelAll()
+        {
+            try
+            {
+                Stop.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // 已收。
+            }
+        }
+    }
+
     /// <summary>追加寫檔失敗後的重試與回報節奏（測試可以改小）。</summary>
     internal static class CsvAppendTiming
     {

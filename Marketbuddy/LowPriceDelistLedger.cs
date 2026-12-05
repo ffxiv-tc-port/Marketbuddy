@@ -33,6 +33,7 @@ namespace Marketbuddy
 
         private static int loadStarted;
         private static int writeFailureLogged;
+        private static int loadFailures;
         private static volatile bool loaded;
 
         private static string? cachedFilePath;
@@ -109,9 +110,14 @@ namespace Marketbuddy
             }
             catch (Exception e)
             {
-                // 讀不到就當沒有紀錄；之後的存檔會整份重寫。
+                // 讀不到＝不標成已載入（沒載入不存檔，原檔不會被空的蓋掉），稍後重讀。
                 ReportFailure(e, "讀取");
+                CsvLoadRetry.Schedule(Interlocked.Increment(ref loadFailures), LoadCore);
+                return;
             }
+
+            if (Volatile.Read(ref loadFailures) > 0)
+                Log.Information($"[Marketbuddy] 低價下架紀錄（{FileName}）重讀成功：{fromFile.Count} 筆。");
 
             bool dirty;
             lock (Gate)
@@ -136,13 +142,16 @@ namespace Marketbuddy
             CsvRewriteFile.Write(FilePath, csv);
         }
 
+        private static string ReadRetryNote(string what)
+            => what == "讀取" ? "：讀到之前這份紀錄不使用、也不覆寫這個檔，會每隔一段時間重讀" : string.Empty;
+
         private static void ReportFailure(Exception e, string what)
         {
             if (Interlocked.Exchange(ref writeFailureLogged, 1) != 0)
                 return;
             try
             {
-                Log.Warning(e, $"[Marketbuddy] 低價下架紀錄{what}失敗（{FileName}）；本工作階段不再重複回報。");
+                Log.Warning(e, $"[Marketbuddy] 低價下架紀錄{what}失敗（{FileName}）{ReadRetryNote(what)}；本工作階段不再重複回報。");
             }
             catch
             {

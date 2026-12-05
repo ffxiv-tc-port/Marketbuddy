@@ -83,6 +83,8 @@ namespace Marketbuddy
         private int compactions;
 
         private int loadState;
+        private int loadFailures;
+        private long loadRetryAtTicks;
         private int ackWriting;
 
         /// <param name="directory">放記錄檔的資料夾（插件設定目錄；測試給暫存目錄）。</param>
@@ -120,9 +122,15 @@ namespace Marketbuddy
             }
         }
 
-        /// <summary>第一次呼叫時在執行緒池上讀檔；之後 no-op。</summary>
+        /// <summary>
+        /// 第一次呼叫時在執行緒池上讀檔；之後 no-op。讀檔失敗＝回到沒讀的狀態，
+        /// 隔 <see cref="CsvLoadRetry.DelayAfter"/> 之後的下一次呼叫再讀（讀到之前不收觀測、不重寫這個檔）。
+        /// </summary>
         internal Task BeginLoad()
         {
+            if (Volatile.Read(ref loadState) == 0 && Volatile.Read(ref loadFailures) > 0
+                && Environment.TickCount64 < Interlocked.Read(ref loadRetryAtTicks))
+                return Task.CompletedTask;
             if (Interlocked.CompareExchange(ref loadState, 1, 0) != 0)
                 return Task.CompletedTask;
             return Task.Run(LoadCore);
@@ -152,7 +160,12 @@ namespace Marketbuddy
             }
             catch (Exception e)
             {
-                log($"觀測記錄檔讀取失敗：{e.GetType().Name}。待送佇列從空的開始，已確認游標照舊。");
+                var failures = Interlocked.Increment(ref loadFailures);
+                var delay = CsvLoadRetry.DelayAfter(failures);
+                Interlocked.Exchange(ref loadRetryAtTicks, Environment.TickCount64 + (long)delay.TotalMilliseconds);
+                Volatile.Write(ref loadState, 0);
+                log($"觀測記錄檔讀取失敗（第 {failures} 次）：{e.GetType().Name}。約 {delay.TotalSeconds:0} 秒後重讀；讀到之前不收觀測、不重寫這個檔。");
+                return;
             }
 
             var pendingLocal = 0;
@@ -210,6 +223,13 @@ namespace Marketbuddy
             {
                 if (Volatile.Read(ref loadState) != 2)
                 {
+                    // 讀檔一直失敗時這裡會一直長：與待送佇列同一個上限，丟最舊的。
+                    if (beforeLoad.Count >= MaxOutbox)
+                    {
+                        beforeLoad.RemoveAt(0);
+                        dropped++;
+                    }
+
                     beforeLoad.Add(obs);
                     return;
                 }

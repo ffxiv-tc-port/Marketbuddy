@@ -54,6 +54,7 @@ internal static class Program
             Run(nameof(DigestWritesOneLinePerWindow), DigestWritesOneLinePerWindow);
             Run(nameof(ObservationLogCompactsKeepsLatestPendingAndCursor), ObservationLogCompactsKeepsLatestPendingAndCursor);
             Run(nameof(ObservationLogCompactsOnThreshold), ObservationLogCompactsOnThreshold);
+            Run(nameof(ObservationLogReadFailureKeepsFileAndRetries), ObservationLogReadFailureKeepsFileAndRetries);
             Run(nameof(OldObservationFileStillLoads), OldObservationFileStillLoads);
             Run(nameof(SalesTravelOptionallyAndOldShapesStillParse), SalesTravelOptionallyAndOldShapesStillParse);
             Run(nameof(OldStatusWithoutNewFieldsReadsAsUnknown), OldStatusWithoutNewFieldsReadsAsUnknown);
@@ -871,6 +872,52 @@ internal static class Program
         finally
         {
             SurveyObservationLog.CompactSlack = saved;
+        }
+    }
+
+    /// <summary>觀測檔讀不到（被獨佔鎖住）：不當成空紀錄、不重寫原檔；解鎖後下一次 BeginLoad 讀回全部。</summary>
+    private static void ObservationLogReadFailureKeepsFileAndRetries()
+    {
+        var savedSlack = SurveyObservationLog.CompactSlack;
+        var savedDelay = Marketbuddy.Common.CsvLoadRetry.FirstDelay;
+        SurveyObservationLog.CompactSlack = 20;
+        Marketbuddy.Common.CsvLoadRetry.FirstDelay = TimeSpan.FromMilliseconds(150);
+        try
+        {
+            var dir = NewDir();
+            var path = Path.Combine(dir, SurveyObservationLog.FileName);
+            var text = new StringBuilder("seq,origin,timestampUtc,worldId,worldName,itemId,lowestNq,lowestNqRetainer,lowestHq,lowestHqRetainer,listingCount,source,gateIntervalMs,verdict\r\n");
+            for (var i = 0; i < 200; i++)
+                text.Append($"0,R,2026-11-26 08:{i / 60:00}:{i % 60:00},4028,伊弗利特,7400,{1000 + i},0,-1,0,1,live,2000,ok\r\n");
+            File.WriteAllText(path, text.ToString(), new UTF8Encoding(true));
+            var original = File.ReadAllBytes(path);
+
+            var lines = new List<string>();
+            var log = new SurveyObservationLog(dir, m => { lock (lines) lines.Add(m); });
+            using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                log.BeginLoad().Wait();
+                Check("locked: not loaded", !log.IsLoaded);
+                Check("locked: says it will retry", lines.Exists(l => l.Contains("讀取失敗")), string.Join(" | ", lines));
+                log.RecordLocal(Obs(0) with { ItemId = 7401 });
+                Check("locked: accept remote is not-ready", log.AcceptRemote(Obs(0) with { ItemId = 7402 }) == SurveyObservationLog.Intake.NotReady);
+                log.BeginLoad().Wait();
+                Check("locked: retry waits for its time", !log.IsLoaded);
+            }
+
+            Check("file untouched while unreadable", File.ReadAllBytes(path).AsSpan().SequenceEqual(original));
+            Thread.Sleep(250);
+            log.BeginLoad().Wait();
+            Check("unlocked: loaded on retry", log.IsLoaded);
+            Check("unlocked: settles", WaitFor(() => log.IsSettled));
+            var after = File.ReadAllText(path);
+            Check("unlocked: newest old line survives the rewrite", after.Contains(",7400,1199,"), after.Length.ToString());
+            Check("unlocked: buffered local observation kept", log.OutboxCount == 1, $"{log.OutboxCount}");
+        }
+        finally
+        {
+            SurveyObservationLog.CompactSlack = savedSlack;
+            Marketbuddy.Common.CsvLoadRetry.FirstDelay = savedDelay;
         }
     }
 
