@@ -1333,30 +1333,7 @@ namespace Marketbuddy
             var anomalyRule = conf.AnomalyRuleSnapshot();
 
             // ---------------- 候選 L：板上（家世界）別人的最低掛售價 ----------------
-            long competitor = -1;
-            long peerBaseline = -1;
-            var ownIsLowest = false;
-            var ownLowest = -1L;
-            var listingSource = string.Empty;
-            var listingAt = DateTime.MinValue;
-
-            if (job.SurveyLowest > 0)
-            {
-                // 遊戲內查詢整個失敗，用的是巡檢掃到的那一列。
-                // ⚠️ 那一列只有一個最低價、沒有原始掛單 ⇒ 同業基準拿不到（-1），
-                //    異常低價保護只能退回「拿自己的現價比」（AnomalyBaseline.Own）。
-                competitor = job.SurveyLowest;
-                listingSource = PriceSourceTag.Survey;
-                listingAt = job.SurveyAtUtc;
-            }
-            else if (captured.Count > 0)
-            {
-                competitor = RelistPricing.LowestCompetitor(
-                    captured, job.IsHq, conf.BatchCompareHqOnly, ownRetainerIds,
-                    out peerBaseline, out ownIsLowest, out ownLowest);
-                listingSource = job.FromCache ? PriceSourceTag.Cache : PriceSourceTag.Live;
-                listingAt = now;
-            }
+            var (competitor, peerBaseline, ownIsLowest, ownLowest, listingSource, listingAt) = PickListing(job, now);
 
             // 🔑 板上最便宜的那一筆是我們自己掛的時候，L 一律當成「沒有」：
             //    板上沒有給我們任何「該降到多少」的新資訊，而且我們不會自己壓自己的價。
@@ -1441,26 +1418,7 @@ namespace Marketbuddy
             var undercut = conf.UndercutRuleSnapshot();
             var anomalyRule = conf.AnomalyRuleSnapshot();
 
-            long competitor = -1;
-            long peerBaseline = -1;
-            var ownIsLowest = false;
-            var ownLowest = -1L;
-            var listingSource = string.Empty;
-            var listingAt = DateTime.MinValue;
-            if (job.SurveyLowest > 0)
-            {
-                competitor = job.SurveyLowest;
-                listingSource = PriceSourceTag.Survey;
-                listingAt = job.SurveyAtUtc;
-            }
-            else if (captured.Count > 0)
-            {
-                competitor = RelistPricing.LowestCompetitor(
-                    captured, job.IsHq, conf.BatchCompareHqOnly, ownRetainerIds,
-                    out peerBaseline, out ownIsLowest, out ownLowest);
-                listingSource = job.FromCache ? PriceSourceTag.Cache : PriceSourceTag.Live;
-                listingAt = now;
-            }
+            var (competitor, peerBaseline, ownIsLowest, ownLowest, listingSource, listingAt) = PickListing(job, now);
 
             var maxAgeDays = conf.RelistLastSoldMaxAgeDays > 0
                 ? conf.RelistLastSoldMaxAgeDays
@@ -1508,6 +1466,32 @@ namespace Marketbuddy
             };
             ProcessedSlots++;
             lastProbe = new PriceProbeResult(job.ProbeToken, outcome, price, note);
+        }
+
+        /// <summary>候選 L 的輸入：板上（家世界）別人的最低掛售價與它的來源；欄位初值＝「沒有」。</summary>
+        private readonly record struct ListingSide(long Competitor, long PeerBaseline, bool OwnIsLowest, long OwnLowest,
+            string Source, DateTime At);
+
+        /// <summary>
+        /// 重掛與只查價共用的候選 L：遊戲內查詢整個失敗時用巡檢掃到的那一列，否則用這次收到的掛單。
+        /// ⚠️ 巡檢那一列只有一個最低價、沒有原始掛單 ⇒ 同業基準拿不到（-1），
+        ///    異常低價保護只能退回「拿自己的現價比」（AnomalyBaseline.Own）。
+        /// </summary>
+        private ListingSide PickListing(SlotJob job, DateTime now)
+        {
+            if (job.SurveyLowest > 0)
+                return new ListingSide(job.SurveyLowest, -1, false, -1L, PriceSourceTag.Survey, job.SurveyAtUtc);
+
+            if (captured.Count > 0)
+            {
+                var competitor = RelistPricing.LowestCompetitor(
+                    captured, job.IsHq, conf.BatchCompareHqOnly, ownRetainerIds,
+                    out var peerBaseline, out var ownIsLowest, out var ownLowest);
+                return new ListingSide(competitor, peerBaseline, ownIsLowest, ownLowest,
+                    job.FromCache ? PriceSourceTag.Cache : PriceSourceTag.Live, now);
+            }
+
+            return new ListingSide(-1, -1, false, -1L, string.Empty, DateTime.MinValue);
         }
 
         /// <summary>
