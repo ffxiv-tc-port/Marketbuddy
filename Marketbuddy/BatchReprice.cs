@@ -455,15 +455,7 @@ namespace Marketbuddy
         {
             if (!CanStart(out var reason))
             {
-                if (AutoRetainerBridge.IsBusy)
-                {
-                    AutoRetainerBridge.ArmAvailabilityNotice();
-                    ChatGui.PrintError("[Marketbuddy] AutoRetainer is running - this action was skipped. You will be told when it finishes.".Loc());
-                    return;
-                }
-
-                if (reason.Length > 0)
-                    ChatGui.PrintError("[Marketbuddy] Cannot start: ??".Loc(reason));
+                AutoRetainerBridge.ReportStartRefused(reason);
                 return;
             }
 
@@ -601,15 +593,7 @@ namespace Marketbuddy
             // requireListedItems: false —— 格號已經指名了，下面逐格確認它真的有東西。
             if (!CanStart(out var reason, requireListedItems: false))
             {
-                if (AutoRetainerBridge.IsBusy)
-                {
-                    AutoRetainerBridge.ArmAvailabilityNotice();
-                    ChatGui.PrintError("[Marketbuddy] AutoRetainer is running - this action was skipped. You will be told when it finishes.".Loc());
-                    return 0;
-                }
-
-                if (reason.Length > 0)
-                    ChatGui.PrintError("[Marketbuddy] Cannot start: ??".Loc(reason));
+                AutoRetainerBridge.ReportStartRefused(reason);
                 return 0;
             }
 

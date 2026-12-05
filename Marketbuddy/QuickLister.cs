@@ -472,8 +472,7 @@ namespace Marketbuddy
                 return;
             if (AutoRetainerBridge.IsBusy)
             {
-                AutoRetainerBridge.ArmAvailabilityNotice();
-                ChatGui.PrintError("[Marketbuddy] AutoRetainer is running - this action was skipped. You will be told when it finishes.".Loc());
+                AutoRetainerBridge.NotifySkippedWhileBusy();
                 return;
             }
 

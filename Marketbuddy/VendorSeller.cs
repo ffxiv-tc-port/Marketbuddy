@@ -566,15 +566,7 @@ namespace Marketbuddy
         {
             if (!CanStart(out var reason))
             {
-                if (AutoRetainerBridge.IsBusy)
-                {
-                    AutoRetainerBridge.ArmAvailabilityNotice();
-                    ChatGui.PrintError("[Marketbuddy] AutoRetainer is running - this action was skipped. You will be told when it finishes.".Loc());
-                    return;
-                }
-
-                if (reason.Length > 0)
-                    ChatGui.PrintError("[Marketbuddy] Cannot start: ??".Loc(reason));
+                AutoRetainerBridge.ReportStartRefused(reason);
                 return;
             }
 
