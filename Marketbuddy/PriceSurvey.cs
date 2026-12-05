@@ -689,31 +689,8 @@ namespace Marketbuddy
                 return false;
             }
 
-            if (AutoRetainerBridge.IsBusy)
-            {
-                reason = "AutoRetainer is busy (or MultiMode is enabled), stop it first".Loc();
+            if (BlockedByOtherWork(out reason))
                 return false;
-            }
-
-            if (gui.BatchEngine?.IsRunning == true)
-            {
-                reason = "A relist is running".Loc();
-                return false;
-            }
-
-            if (gui.DelistEngine?.IsRunning == true)
-            {
-                reason = "A delist is running".Loc();
-                return false;
-            }
-
-            // 🔴 這個方法每一幀都被繪製執行緒呼叫（按鈕要不要變灰），所以只讀
-            //    framework 執行緒拍好的快照，不直接碰 PlayerState 的原生指標。
-            if (!LoggedIn || CurrentWorldId == 0)
-            {
-                reason = "Not logged in".Loc();
-                return false;
-            }
 
             // 🔴 排除清單的第三個用途：站在被排除的世界上也不准開始掃描。
             //    ⚠️ 刻意<b>不</b>套用在 CanResume 上——暫停中的那一輪已經收了一半的資料，
@@ -760,29 +737,8 @@ namespace Marketbuddy
                 return false;
             }
 
-            if (AutoRetainerBridge.IsBusy)
-            {
-                reason = "AutoRetainer is busy (or MultiMode is enabled), stop it first".Loc();
+            if (BlockedByOtherWork(out reason))
                 return false;
-            }
-
-            if (gui.BatchEngine?.IsRunning == true)
-            {
-                reason = "A relist is running".Loc();
-                return false;
-            }
-
-            if (gui.DelistEngine?.IsRunning == true)
-            {
-                reason = "A delist is running".Loc();
-                return false;
-            }
-
-            if (!LoggedIn || CurrentWorldId == 0)
-            {
-                reason = "Not logged in".Loc();
-                return false;
-            }
 
             // 🔴 這一輪的每一列都記著它是在 worldId 問到的。在別的世界接著跑會把
             //    另一個世界的行情寫成這個世界的，那是靜默的資料汙染，不是小問題。
@@ -1910,6 +1866,40 @@ namespace Marketbuddy
         }
 
         /// <summary>
+        /// 開始、接續、自動續跑共用的四道：AutoRetainer 在跑、重掛中、下架中、沒登入。回 true＝擋下（<paramref name="reason"/> 是給使用者看的一句話）。
+        /// 🔴 每一幀都被繪製執行緒呼叫（按鈕要不要變灰），所以只讀 framework 執行緒拍好的快照，不直接碰 PlayerState 的原生指標。
+        /// </summary>
+        private bool BlockedByOtherWork(out string reason)
+        {
+            if (AutoRetainerBridge.IsBusy)
+            {
+                reason = "AutoRetainer is busy (or MultiMode is enabled), stop it first".Loc();
+                return true;
+            }
+
+            if (gui.BatchEngine?.IsRunning == true)
+            {
+                reason = "A relist is running".Loc();
+                return true;
+            }
+
+            if (gui.DelistEngine?.IsRunning == true)
+            {
+                reason = "A delist is running".Loc();
+                return true;
+            }
+
+            if (!LoggedIn || CurrentWorldId == 0)
+            {
+                reason = "Not logged in".Loc();
+                return true;
+            }
+
+            reason = string.Empty;
+            return false;
+        }
+
+        /// <summary>
         /// 自動續跑現在可不可以動。
         /// 🔑 這一組與 <see cref="CanStart"/> 的讓路條件是同一組，
         /// 只是少了「登入後才有的那些」——換世界之前本來就不必問得起掃描。
@@ -1924,29 +1914,8 @@ namespace Marketbuddy
                 return false;
             }
 
-            if (AutoRetainerBridge.IsBusy)
-            {
-                reason = "AutoRetainer is busy (or MultiMode is enabled), stop it first".Loc();
+            if (BlockedByOtherWork(out reason))
                 return false;
-            }
-
-            if (gui.BatchEngine?.IsRunning == true)
-            {
-                reason = "A relist is running".Loc();
-                return false;
-            }
-
-            if (gui.DelistEngine?.IsRunning == true)
-            {
-                reason = "A delist is running".Loc();
-                return false;
-            }
-
-            if (!LoggedIn || CurrentWorldId == 0)
-            {
-                reason = "Not logged in".Loc();
-                return false;
-            }
 
             return true;
         }
