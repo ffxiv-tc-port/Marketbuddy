@@ -22,6 +22,7 @@
         <Compile Include="../../Marketbuddy/SurveyLinkProtocol.cs" Link="SurveyLinkProtocol.cs" />
         <Compile Include="../../Marketbuddy/PriceSurveyWorldLog.cs" Link="PriceSurveyWorldLog.cs" />
         <Compile Include="../../Marketbuddy/Common/CsvStorage.cs" Link="CsvStorage.cs" />
+        <Compile Include="../../Marketbuddy/Common/CsvRevisionSaver.cs" Link="CsvRevisionSaver.cs" />
         <Compile Include="../../Marketbuddy/HistoryOutlier.cs" Link="HistoryOutlier.cs" />
         <Compile Include="../../Marketbuddy/PriceConsensus.cs" Link="PriceConsensus.cs" />
         <Compile Include="../../Marketbuddy/RelistPricing.cs" Link="RelistPricing.cs" />

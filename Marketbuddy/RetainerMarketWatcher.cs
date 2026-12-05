@@ -186,11 +186,8 @@ namespace Marketbuddy
         /// <summary>🔴 鎖內只碰 <see cref="Snapshots"/> 與那兩個版號。</summary>
         private static readonly object Gate = new();
 
-        private static long revision;
-
-        private static long savedRevision;
-
-        private static int saving;
+        private static readonly CsvRevisionSaver<List<RetainerMarketSnapshot>> Saver =
+            new(Gate, () => new List<RetainerMarketSnapshot>(Snapshots.Values), WriteAll, ReportWriteFailure);
 
         private static int loadStarted;
 
@@ -254,10 +251,10 @@ namespace Marketbuddy
             lock (Gate)
             {
                 Snapshots[snapshot.RetainerId] = snapshot;
-                revision++;
+                Saver.Revision++;
             }
 
-            KickSave();
+            Saver.Kick();
         }
 
         /// <summary>有基準線的每一位僱員（所有角色）；檔案還沒讀完時只有這個工作階段見過的。</summary>
@@ -293,7 +290,7 @@ namespace Marketbuddy
             {
                 lock (Gate)
                 {
-                    return revision;
+                    return Saver.Revision;
                 }
             }
         }
@@ -307,64 +304,6 @@ namespace Marketbuddy
                 {
                     return Snapshots.Count;
                 }
-            }
-        }
-
-        private static void KickSave()
-        {
-            if (Interlocked.CompareExchange(ref saving, 1, 0) != 0)
-                return;
-            Task.Run(SaveLoop);
-        }
-
-        private static void SaveLoop()
-        {
-            try
-            {
-                while (true)
-                {
-                    List<RetainerMarketSnapshot> batch;
-                    long at;
-                    lock (Gate)
-                    {
-                        if (revision == savedRevision)
-                            break;
-                        at = revision;
-                        batch = new List<RetainerMarketSnapshot>(Snapshots.Values);
-                    }
-
-                    // 🔴 I/O 在鎖外做。
-                    WriteAll(batch);
-
-                    lock (Gate)
-                    {
-                        savedRevision = at;
-                    }
-                }
-            }
-            catch (Exception e)
-            {
-                ReportWriteFailure(e);
-
-                // 🔴 放棄這一代，不要重試：寫不進去的常見原因不會在下一毫秒消失，
-                //    而 finally 裡的「還有新東西就再踢一次」會把失敗變成燒 CPU 的死迴圈。
-                lock (Gate)
-                {
-                    savedRevision = revision;
-                }
-            }
-            finally
-            {
-                Volatile.Write(ref saving, 0);
-
-                var again = false;
-                lock (Gate)
-                {
-                    again = revision != savedRevision;
-                }
-
-                if (again)
-                    KickSave();
             }
         }
 
@@ -441,7 +380,7 @@ namespace Marketbuddy
                     return result;
 
                 // FileShare.Delete 救不了存檔：目標檔被任何代碼開著時，File.Move 覆蓋一律失敗（給了 Delete 也一樣）。
-                // 讀檔與存檔撞上時那一代存檔放棄、檔案留舊版，下一次改動才整份重寫（見 SaveLoop）。
+                // 讀檔與存檔撞上時那一代存檔放棄、檔案留舊版，下一次改動才整份重寫（見 CsvRevisionSaver）。
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
                     FileShare.ReadWrite | FileShare.Delete);
                 using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);

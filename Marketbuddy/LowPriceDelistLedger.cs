@@ -28,9 +28,9 @@ namespace Marketbuddy
         /// <summary>🔴 鎖內不做 I/O。</summary>
         private static readonly object Gate = new();
 
-        private static long revision;
-        private static long savedRevision;
-        private static int saving;
+        private static readonly CsvRevisionSaver<string> Saver =
+            new(Gate, () => Book.ToCsv(), WriteAll, e => ReportFailure(e, "寫入"));
+
         private static int loadStarted;
         private static int writeFailureLogged;
         private static volatile bool loaded;
@@ -44,7 +44,7 @@ namespace Marketbuddy
         internal static bool Loaded => loaded;
 
         /// <summary>內容每變一次 +1（UI 判斷要不要重算用）。</summary>
-        internal static long Revision => Interlocked.Read(ref revision);
+        internal static long Revision => Interlocked.Read(ref Saver.Revision);
 
         internal static void BeginLoad()
         {
@@ -65,11 +65,11 @@ namespace Marketbuddy
             {
                 Book.Note(new VendorSellKey(itemId, hq), now, salePrice, saleAtUtc, targetPrice);
                 Book.Prune(now);
-                revision++;
+                Saver.Revision++;
             }
 
             if (loaded)
-                KickSave();
+                Saver.Kick();
         }
 
         internal static bool TryGet(VendorSellKey key, out LowPriceDelistRecord record)
@@ -119,69 +119,16 @@ namespace Marketbuddy
                 foreach (var record in fromFile)
                     Book.Merge(record);
                 Book.Prune(DateTime.UtcNow);
-                revision++;
+                Saver.Revision++;
                 // 讀檔前就記下的那幾筆要寫回去；純讀檔不必重寫。
-                dirty = revision - 1 != savedRevision;
+                dirty = Saver.Revision - 1 != Saver.SavedRevision;
                 if (!dirty)
-                    savedRevision = revision;
+                    Saver.SavedRevision = Saver.Revision;
                 loaded = true;
             }
 
             if (dirty)
-                KickSave();
-        }
-
-        private static void KickSave()
-        {
-            if (Interlocked.CompareExchange(ref saving, 1, 0) != 0)
-                return;
-            Task.Run(SaveLoop);
-        }
-
-        private static void SaveLoop()
-        {
-            try
-            {
-                while (true)
-                {
-                    string csv;
-                    long at;
-                    lock (Gate)
-                    {
-                        if (revision == savedRevision)
-                            break;
-                        at = revision;
-                        csv = Book.ToCsv();
-                    }
-
-                    WriteAll(csv);
-                    lock (Gate)
-                    {
-                        savedRevision = at;
-                    }
-                }
-            }
-            catch (Exception e)
-            {
-                ReportFailure(e, "寫入");
-                // 放棄這一代、不立刻重試（寫不進去的原因通常不會馬上消失）；下一次下架會再試。
-                lock (Gate)
-                {
-                    savedRevision = revision;
-                }
-            }
-            finally
-            {
-                Volatile.Write(ref saving, 0);
-                bool again;
-                lock (Gate)
-                {
-                    again = revision != savedRevision;
-                }
-
-                if (again)
-                    KickSave();
-            }
+                Saver.Kick();
         }
 
         private static void WriteAll(string csv)

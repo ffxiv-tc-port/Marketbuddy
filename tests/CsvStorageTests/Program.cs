@@ -42,6 +42,9 @@ internal static class Program
             RewriteNewFile();
             RewriteShrinksExistingFile();
             RewriteEmptyText();
+            SaverCoalescesBurst();
+            SaverGivesUpFailedGeneration();
+            SaverChangeDuringWrite();
         }
         finally
         {
@@ -248,4 +251,97 @@ internal static class Program
         => CompareRewrite("rewrite-shrink", new string('x', 10000), RewriteText());
 
     private static void RewriteEmptyText() => CompareRewrite("rewrite-empty", "old", string.Empty);
+
+    // ---- CsvRevisionSaver：一陣連發只要求最後落地的是最新那一份；寫失敗放棄那一代、不自己重試。
+    private sealed class SaverRig
+    {
+        internal readonly object Gate = new();
+        internal int State;
+        internal int Attempts;
+        internal int Failures;
+        internal volatile int Written = -1;
+        internal volatile bool FailWrites;
+        internal Action? DuringWrite;
+        internal readonly CsvRevisionSaver<int> Saver;
+
+        internal SaverRig()
+            => Saver = new CsvRevisionSaver<int>(Gate, () => State, Write, _ => Interlocked.Increment(ref Failures));
+
+        private void Write(int snapshot)
+        {
+            Interlocked.Increment(ref Attempts);
+            if (FailWrites)
+                throw new IOException("simulated");
+            Interlocked.Exchange(ref DuringWrite, null)?.Invoke();
+            Thread.Sleep(1);
+            Written = snapshot;
+        }
+
+        internal void Change(int value)
+        {
+            lock (Gate)
+            {
+                State = value;
+                Saver.Revision++;
+            }
+
+            Saver.Kick();
+        }
+
+        internal bool Settled()
+        {
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < 5000)
+            {
+                lock (Gate)
+                {
+                    if (Saver.Revision == Saver.SavedRevision)
+                        break;
+                }
+
+                Thread.Sleep(5);
+            }
+
+            Thread.Sleep(100);
+            lock (Gate)
+            {
+                return Saver.Revision == Saver.SavedRevision;
+            }
+        }
+    }
+
+    private static void SaverCoalescesBurst()
+    {
+        var rig = new SaverRig();
+        for (var i = 1; i <= 200; i++)
+            rig.Change(i);
+        var settled = rig.Settled();
+        Check("saver-burst-settles", settled);
+        Check("saver-burst-last-wins", rig.Written == 200, $"written={rig.Written}");
+        Check("saver-burst-coalesced", rig.Attempts is > 0 and < 200, $"attempts={rig.Attempts}");
+    }
+
+    private static void SaverGivesUpFailedGeneration()
+    {
+        var rig = new SaverRig { FailWrites = true };
+        rig.Change(1);
+        var settled = rig.Settled();
+        Check("saver-fail-generation-given-up", settled, "SavedRevision never caught up");
+        Check("saver-fail-no-retry", rig.Attempts == 1 && rig.Failures == 1,
+            $"attempts={rig.Attempts} failures={rig.Failures}");
+
+        rig.FailWrites = false;
+        rig.Change(2);
+        Check("saver-fail-next-change-writes", rig.Settled() && rig.Written == 2 && rig.Attempts == 2,
+            $"written={rig.Written} attempts={rig.Attempts}");
+    }
+
+    private static void SaverChangeDuringWrite()
+    {
+        var rig = new SaverRig();
+        rig.DuringWrite = () => rig.Change(2);
+        rig.Change(1);
+        Check("saver-change-during-write-lands", rig.Settled() && rig.Written == 2,
+            $"written={rig.Written} attempts={rig.Attempts}");
+    }
 }

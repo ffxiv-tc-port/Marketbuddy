@@ -23,6 +23,7 @@
         <Compile Include="../../Marketbuddy/PriceSurveySnapshot.cs" Link="PriceSurveySnapshot.cs" />
         <Compile Include="../../Marketbuddy/PriceSurveyWorldLog.cs" Link="PriceSurveyWorldLog.cs" />
         <Compile Include="../../Marketbuddy/Common/CsvStorage.cs" Link="CsvStorage.cs" />
+        <Compile Include="../../Marketbuddy/Common/CsvRevisionSaver.cs" Link="CsvRevisionSaver.cs" />
         <Compile Include="$(PlanSource)" Link="FullMarketPlan.cs" />
         <Compile Include="$(DigestSource)" Link="SurveyLinkDigest.cs" />
         <Compile Include="../../Marketbuddy/SurveyRoundProgress.cs" Link="SurveyRoundProgress.cs" />

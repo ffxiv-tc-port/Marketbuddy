@@ -144,22 +144,18 @@ namespace Marketbuddy
         /// <summary>🔴 鎖內只碰 <see cref="Rows"/> 與下面那兩個計數器。</summary>
         private static readonly object Gate = new();
 
-        /// <summary>每一次改動就 +1；存檔工作拿它跟 <see cref="savedRevision"/> 比對決定要不要再寫一次。</summary>
-        private static long revision;
-
-        private static long savedRevision;
+        /// <summary>存檔迴圈；它的 Revision 每一次改動就 +1（讀檔不算）。</summary>
+        private static readonly CsvRevisionSaver<List<PendingActionRow>> Saver =
+            new(Gate, () => new List<PendingActionRow>(Rows.Values), WriteAll, ReportWriteFailure);
 
         /// <summary>
-        /// <see cref="Rows"/> 每動一次就 +1（含讀檔併入；<see cref="revision"/> 不含，因為讀檔不需要存檔）。
+        /// <see cref="Rows"/> 每動一次就 +1（含讀檔併入；<see cref="Saver"/> 的 Revision 不含，因為讀檔不需要存檔）。
         /// <see cref="Snapshot"/> 拿它判斷上一份複本還能不能用。🔴 只在持有 <see cref="Gate"/> 時碰。
         /// </summary>
         private static long rowsVersion;
 
         private static IReadOnlyList<PendingActionRow>? snapshotCache;
         private static long snapshotCacheVersion = -1;
-
-        /// <summary>單一飛行閘：0＝沒有存檔工作在跑，1＝有。</summary>
-        private static int saving;
 
         /// <summary>0＝還沒讀過檔，1＝讀過了（或正在讀）。</summary>
         private static int loadStarted;
@@ -228,11 +224,11 @@ namespace Marketbuddy
             lock (Gate)
             {
                 Rows[row.Key] = row;
-                revision++;
+                Saver.Revision++;
                 rowsVersion++;
             }
 
-            KickSave();
+            Saver.Kick();
         }
 
         /// <summary>
@@ -261,11 +257,11 @@ namespace Marketbuddy
                 foreach (var key in doomed)
                     Rows.Remove(key);
                 removed = doomed.Count;
-                revision++;
+                Saver.Revision++;
                 rowsVersion++;
             }
 
-            KickSave();
+            Saver.Kick();
             return removed;
         }
 
@@ -277,11 +273,11 @@ namespace Marketbuddy
                 if (!Rows.TryGetValue(key, out var row) || row.Skipped)
                     return;
                 Rows[key] = row with { Skipped = true };
-                revision++;
+                Saver.Revision++;
                 rowsVersion++;
             }
 
-            KickSave();
+            Saver.Kick();
         }
 
         /// <summary>把所有「已跳過」的標記清掉，讓它們重新出現在清單上。</summary>
@@ -303,11 +299,11 @@ namespace Marketbuddy
                 foreach (var key in keys)
                     Rows[key] = Rows[key] with { Skipped = false };
                 cleared = keys.Count;
-                revision++;
+                Saver.Revision++;
                 rowsVersion++;
             }
 
-            KickSave();
+            Saver.Kick();
             return cleared;
         }
 
@@ -355,11 +351,11 @@ namespace Marketbuddy
                         : row;
                 }
 
-                revision++;
+                Saver.Revision++;
                 rowsVersion++;
             }
 
-            KickSave();
+            Saver.Kick();
         }
 
         /// <summary>
@@ -383,66 +379,6 @@ namespace Marketbuddy
         // =====================================================================
         //  存檔（整份重寫，I/O 一律在鎖外、在執行緒池上）
         // =====================================================================
-
-        private static void KickSave()
-        {
-            if (Interlocked.CompareExchange(ref saving, 1, 0) != 0)
-                return;
-            Task.Run(SaveLoop);
-        }
-
-        private static void SaveLoop()
-        {
-            try
-            {
-                while (true)
-                {
-                    List<PendingActionRow> batch;
-                    long at;
-                    lock (Gate)
-                    {
-                        if (revision == savedRevision)
-                            break;
-                        at = revision;
-                        batch = new List<PendingActionRow>(Rows.Values);
-                    }
-
-                    // 🔴 I/O 在鎖外做。
-                    WriteAll(batch);
-
-                    lock (Gate)
-                    {
-                        savedRevision = at;
-                    }
-                }
-            }
-            catch (Exception e)
-            {
-                ReportWriteFailure(e);
-
-                // 🔴 放棄這一代，不要重試。
-                //    寫不進去的常見原因（檔案被別的程式開著、目錄唯讀）不會在下一毫秒消失，
-                //    而 finally 裡的「還有新東西就再踢一次」會把失敗變成一個燒 CPU 的死迴圈。
-                //    下一次真的有人改動清單時 revision 會再往前走，那時自然會重試。
-                lock (Gate)
-                {
-                    savedRevision = revision;
-                }
-            }
-            finally
-            {
-                Volatile.Write(ref saving, 0);
-
-                var again = false;
-                lock (Gate)
-                {
-                    again = revision != savedRevision;
-                }
-
-                if (again)
-                    KickSave();
-            }
-        }
 
         private static void WriteAll(List<PendingActionRow> rows)
         {
@@ -535,7 +471,7 @@ namespace Marketbuddy
                     return result;
 
                 // FileShare.Delete 救不了存檔：目標檔被任何代碼開著時，File.Move 覆蓋一律失敗（給了 Delete 也一樣）。
-                // 讀檔與存檔撞上時那一代存檔放棄、檔案留舊版，下一次改動才整份重寫（見 SaveLoop）。
+                // 讀檔與存檔撞上時那一代存檔放棄、檔案留舊版，下一次改動才整份重寫（見 CsvRevisionSaver）。
                 using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
                     FileShare.ReadWrite | FileShare.Delete);
                 using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
