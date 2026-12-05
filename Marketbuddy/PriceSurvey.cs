@@ -1059,7 +1059,28 @@ namespace Marketbuddy
         //  幀時鐘
         // =====================================================================
 
+        private bool frameTickFailureLogged;
+
+        /// <summary>
+        /// 🔴 同一插件的 Framework.Update 處理器共用一個 try/catch：這裡擲出去，之後訂閱的
+        /// （多角色巡迴與它的兜底計時）那一幀全被跳過。所以自己整段包住，只記第一次。
+        /// </summary>
         private void OnFrameworkUpdate(IFramework framework)
+        {
+            try
+            {
+                FrameTick();
+            }
+            catch (Exception e)
+            {
+                if (frameTickFailureLogged)
+                    return;
+                frameTickFailureLogged = true;
+                Log.Information(e, "[Marketbuddy] 價格巡檢的每幀處理擲出例外（這一格跳過、下一格照常）；之後同樣的錯誤不再重複記錄。");
+            }
+        }
+
+        private void FrameTick()
         {
             UpdateWorldSnapshot();
             UpdateGilSnapshot();
