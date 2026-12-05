@@ -30,6 +30,7 @@ internal static class Program
 
     private static int Main()
     {
+        CsvAppendTiming.RetryDelay = TimeSpan.FromMilliseconds(100);
         root = Path.Combine(Path.GetTempPath(), "mb-csvstorage-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         try
@@ -39,6 +40,9 @@ internal static class Program
             AppendToExistingFile();
             AppendInManyBatches();
             AppendFailureReportedOnce();
+            LockedFileRetriedEachRowOnce();
+            FailureReportedAgainAfterWindow();
+            RequeueCapDropsOldestAndSays();
             RewriteNewFile();
             RewriteShrinksExistingFile();
             RewriteEmptyText();
@@ -202,17 +206,106 @@ internal static class Program
             throw new InvalidOperationException("reporter throws; must be swallowed");
         });
 
+        // 開檔失敗會隔 RetryDelay 重試；回報窗（預設 10 分鐘）內不論重試幾次都只報一次。
         for (var i = 0; i < 3; i++)
         {
             log.Enqueue("x");
             log.Kick();
-            var sw = Stopwatch.StartNew();
-            while (log.PendingCount > 0 && sw.ElapsedMilliseconds < 2000)
-                Thread.Sleep(10);
-            Thread.Sleep(50);
+            Thread.Sleep(350);
         }
 
         Check("append-failure-once", Volatile.Read(ref reports) == 1, $"reports={reports}");
+        Check("append-failure-rows-kept", log.PendingCount == 3, $"pending={log.PendingCount}");
+    }
+
+    /// <summary>檔案被獨佔鎖住（像 Excel 開著）：那一批不丟，解鎖後每列恰好寫進一次、順序不變。</summary>
+    private static void LockedFileRetriedEachRowOnce()
+    {
+        var path = Fresh("locked.csv", "locked");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var reports = 0;
+        var log = NewLog(path, _ => Interlocked.Increment(ref reports));
+        var expectedRows = new List<string>();
+        using (new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            for (var i = 0; i < 5; i++)
+            {
+                var row = $"locked{i},{i}";
+                expectedRows.Add(row);
+                log.Enqueue(row);
+                log.Kick();
+                Thread.Sleep(30);
+            }
+
+            var sw = Stopwatch.StartNew();
+            while (Volatile.Read(ref reports) == 0 && sw.ElapsedMilliseconds < 2000)
+                Thread.Sleep(10);
+            Check("locked.reported", Volatile.Read(ref reports) >= 1, $"reports={reports}");
+            Check("locked.rows-kept", log.PendingCount == 5, $"pending={log.PendingCount}");
+        }
+
+        var tail = "after-unlock,9";
+        expectedRows.Add(tail);
+        log.Enqueue(tail);
+        log.Kick();
+
+        var expected = new List<byte>(CsvRewriteFile.Utf8Bom);
+        expected.AddRange(Encoding.UTF8.GetBytes(Header + "\r\n" + string.Concat(expectedRows.Select(r => r + "\r\n"))));
+        var actual = WaitFor(path, expected.ToArray(), log);
+        var text = actual.Length > 3 ? Encoding.UTF8.GetString(actual, 3, actual.Length - 3) : string.Empty;
+        Check("locked.each-row-once", actual.AsSpan().SequenceEqual(expected.ToArray()), $"got: {text.Replace("\r\n", " | ")}");
+        Check("locked.reports-once", Volatile.Read(ref reports) == 1, $"reports={reports}");
+    }
+
+    /// <summary>過了回報窗還在失敗就再報一次（以前整個工作階段只報一次）。</summary>
+    private static void FailureReportedAgainAfterWindow()
+    {
+        var path = Fresh("is-a-directory-2");
+        Directory.CreateDirectory(path);
+        var reports = 0;
+        var log = NewLog(path, _ => Interlocked.Increment(ref reports));
+        var old = CsvAppendTiming.ReportEvery;
+        CsvAppendTiming.ReportEvery = TimeSpan.FromMilliseconds(250);
+        try
+        {
+            log.Enqueue("x");
+            log.Kick();
+            Thread.Sleep(900);
+        }
+        finally
+        {
+            CsvAppendTiming.ReportEvery = old;
+        }
+
+        var r = Volatile.Read(ref reports);
+        Check("report-again-after-window", r >= 2 && r <= 5, $"reports={r}");
+    }
+
+    /// <summary>一直寫不進去時待寫清單有上限：丟最舊的、留最新的，回報裡說丟了幾列。</summary>
+    private static void RequeueCapDropsOldestAndSays()
+    {
+        var path = Fresh("is-a-directory-3");
+        Directory.CreateDirectory(path);
+        string? message = null;
+        var log = NewLog(path, e => Volatile.Write(ref message, e.Message));
+        var old = CsvAppendTiming.MaxPendingRows;
+        CsvAppendTiming.MaxPendingRows = 4;
+        try
+        {
+            for (var i = 0; i < 6; i++)
+                log.Enqueue($"cap{i}");
+            log.Kick();
+            var sw = Stopwatch.StartNew();
+            while (Volatile.Read(ref message) == null && sw.ElapsedMilliseconds < 2000)
+                Thread.Sleep(10);
+        }
+        finally
+        {
+            CsvAppendTiming.MaxPendingRows = old;
+        }
+
+        Check("cap.pending", log.PendingCount == 4, $"pending={log.PendingCount}");
+        Check("cap.says-dropped", Volatile.Read(ref message)?.Contains("2 列") == true, $"message={message}");
     }
 
     private static void CompareRewrite(string name, string? seed, string text)

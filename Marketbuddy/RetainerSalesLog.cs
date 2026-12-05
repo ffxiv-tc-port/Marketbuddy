@@ -219,8 +219,8 @@ namespace Marketbuddy
             // 要使用者回報的診斷寫 Information。
             Log.Information(
                 e,
-                $"[Marketbuddy] 僱員銷售記錄檔寫入失敗（{FileName}）；這一輪的事件只留在畫面上，" +
-                "重開遊戲就會消失。本工作階段不再重複回報這個錯誤。");
+                $"[Marketbuddy] 僱員銷售記錄檔寫入失敗（{FileName}）；" +
+                "還沒寫進去的列留在記憶體裡、每隔幾秒重試（被別的程式鎖住時，關掉那個程式就會補寫；重開遊戲前沒寫進去的會消失）。仍失敗時每 10 分鐘回報一次。");
         }
 
         /// <summary>

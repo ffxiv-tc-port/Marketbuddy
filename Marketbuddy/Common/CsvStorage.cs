@@ -36,9 +36,21 @@ namespace Marketbuddy.Common
         }
     }
 
+    /// <summary>追加寫檔失敗後的重試與回報節奏（測試可以改小）。</summary>
+    internal static class CsvAppendTiming
+    {
+        internal static TimeSpan RetryDelay = TimeSpan.FromSeconds(5);
+        internal static TimeSpan ReportEvery = TimeSpan.FromMinutes(10);
+
+        /// <summary>開檔失敗時待寫清單最多留幾列；超過就丟最舊的，免得檔案一直鎖著時記憶體無限長。</summary>
+        internal static int MaxPendingRows = 20000;
+    }
+
     /// <summary>
     /// 追加式 CSV 紀錄檔：任何執行緒都可以排列，寫檔一律在執行緒池上、同時只有一個 flush。
-    /// 檔案不存在或長度 0 時先寫 BOM 與標題列。寫檔失敗整個工作階段只回報一次。
+    /// 檔案不存在或長度 0 時先寫 BOM 與標題列。
+    /// 開檔失敗（例如 Excel 鎖著檔）＝那一批原樣放回待寫清單前端，隔 <see cref="CsvAppendTiming.RetryDelay"/> 再試；
+    /// 失敗最多每 <see cref="CsvAppendTiming.ReportEvery"/> 回報一次。開了檔之後才失敗的那一批不重寫（可能已寫進一半）。
     /// 🔴 <see cref="Gate"/> 內只碰待寫清單：不做 I/O、不寫 log、不呼叫別的插件。
     /// </summary>
     internal sealed class CsvAppendLog<T>
@@ -55,11 +67,15 @@ namespace Marketbuddy.Common
         private string? cachedPath;
         private Func<IReadOnlyList<T>>? rewrite;
         private int flushing;
-        private int failureReported;
+        private int retryPending;
+        private readonly object reportGate = new();
+        private bool everReported;
+        private long lastReportTicks;
+        private int droppedSinceReport;
 
         /// <param name="gate">待寫清單的鎖；擁有者可以拿同一把鎖保護自己的狀態。</param>
         /// <param name="resolvePath">第一次需要時才呼叫一次，結果快取。</param>
-        /// <param name="reportFailure">只會被呼叫一次；它擲出的例外會被吞掉。</param>
+        /// <param name="reportFailure">最多每 <see cref="CsvAppendTiming.ReportEvery"/> 呼叫一次；它擲出的例外會被吞掉。</param>
         internal CsvAppendLog(object gate, Func<string> resolvePath, string header, Func<T, string> format,
             Action<Exception> reportFailure)
         {
@@ -117,9 +133,14 @@ namespace Marketbuddy.Common
         /// </summary>
         internal void RequestRewriteLocked(Func<IReadOnlyList<T>> snapshotLocked) => rewrite = snapshotLocked;
 
-        /// <summary>沒有 flush 在跑就開一個；在跑的那個離開前會再看一次待寫清單。</summary>
+        /// <summary>
+        /// 沒有 flush 在跑就開一個；在跑的那個離開前會再看一次待寫清單。
+        /// 開檔失敗後的等待期間不開（到時間會自己再試），免得每排一列就去撞一次鎖著的檔。
+        /// </summary>
         internal void Kick()
         {
+            if (Volatile.Read(ref retryPending) != 0)
+                return;
             if (Interlocked.CompareExchange(ref flushing, 1, 0) != 0)
                 return;
             Task.Run(Flush);
@@ -127,6 +148,7 @@ namespace Marketbuddy.Common
 
         private void Flush()
         {
+            var retryLater = false;
             try
             {
                 while (true)
@@ -163,48 +185,97 @@ namespace Marketbuddy.Common
                         continue;
                     }
 
-                    WriteBatch(batch);
+                    if (TryWriteBatch(batch) is { } openError)
+                    {
+                        int dropped;
+                        lock (Gate)
+                        {
+                            dropped = RequeueFrontLocked(batch);
+                        }
+
+                        ReportFailure(openError, dropped);
+                        retryLater = true;
+                        break;
+                    }
                 }
             }
             catch (Exception e)
             {
-                ReportFailure(e);
+                ReportFailure(e, 0);
             }
             finally
             {
-                Volatile.Write(ref flushing, 0);
-
-                bool again;
-                lock (Gate)
+                if (retryLater)
                 {
-                    again = pending.Count > 0 || rewrite != null;
+                    Volatile.Write(ref retryPending, 1);
+                    Volatile.Write(ref flushing, 0);
+                    Task.Delay(CsvAppendTiming.RetryDelay).ContinueWith(_ =>
+                    {
+                        Volatile.Write(ref retryPending, 0);
+                        Kick();
+                    }, TaskScheduler.Default);
                 }
+                else
+                {
+                    Volatile.Write(ref flushing, 0);
 
-                if (again)
-                    Kick();
+                    bool again;
+                    lock (Gate)
+                    {
+                        again = pending.Count > 0 || rewrite != null;
+                    }
+
+                    if (again)
+                        Kick();
+                }
             }
         }
 
-        private void WriteBatch(List<T> batch)
+        /// <summary>把開檔失敗的那一批放回待寫清單前端（順序不變）；超過上限丟最舊的。回丟掉幾列。</summary>
+        private int RequeueFrontLocked(List<T> batch)
         {
-            var path = FilePath;
-            var directory = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(directory))
-                Directory.CreateDirectory(directory);
+            var room = Math.Max(0, CsvAppendTiming.MaxPendingRows - pending.Count);
+            var dropped = Math.Max(0, batch.Count - room);
+            if (dropped > 0)
+                batch.RemoveRange(0, dropped);
+            pending.InsertRange(0, batch);
+            return dropped;
+        }
 
-            var needHeader = !File.Exists(path) || new FileInfo(path).Length == 0;
-
-            var text = new StringBuilder();
-            if (needHeader)
-                text.Append(header).Append("\r\n");
+        /// <returns>null＝寫完；否則是開檔前後（一個 byte 都還沒寫）的例外，那一批可以原樣重排。</returns>
+        private Exception? TryWriteBatch(List<T> batch)
+        {
+            var rows = new StringBuilder();
             foreach (var row in batch)
-                text.Append(format(row)).Append("\r\n");
+                rows.Append(format(row)).Append("\r\n");
 
-            using var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
-            if (needHeader)
-                stream.Write(CsvRewriteFile.Utf8Bom, 0, CsvRewriteFile.Utf8Bom.Length);
-            var bytes = Utf8NoBom.GetBytes(text.ToString());
-            stream.Write(bytes, 0, bytes.Length);
+            FileStream stream;
+            bool needHeader;
+            try
+            {
+                var path = FilePath;
+                var directory = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(directory))
+                    Directory.CreateDirectory(directory);
+
+                needHeader = !File.Exists(path) || new FileInfo(path).Length == 0;
+                stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+            }
+            catch (Exception e)
+            {
+                return e;
+            }
+
+            using (stream)
+            {
+                var text = needHeader ? header + "\r\n" + rows : rows.ToString();
+                if (needHeader)
+                    stream.Write(CsvRewriteFile.Utf8Bom, 0, CsvRewriteFile.Utf8Bom.Length);
+                var bytes = Utf8NoBom.GetBytes(text);
+                stream.Write(bytes, 0, bytes.Length);
+            }
+
+            return null;
         }
 
         private void RewriteAll(IReadOnlyList<T> rows)
@@ -231,14 +302,27 @@ namespace Marketbuddy.Common
             File.Move(temp, path, true);
         }
 
-        private void ReportFailure(Exception e)
+        private void ReportFailure(Exception e, int dropped)
         {
-            if (Interlocked.Exchange(ref failureReported, 1) != 0)
-                return;
+            int droppedTotal;
+            lock (reportGate)
+            {
+                droppedSinceReport += dropped;
+                var now = Environment.TickCount64;
+                if (everReported && now - lastReportTicks < (long)CsvAppendTiming.ReportEvery.TotalMilliseconds)
+                    return;
+                everReported = true;
+                lastReportTicks = now;
+                droppedTotal = droppedSinceReport;
+                droppedSinceReport = 0;
+            }
 
             try
             {
-                reportFailure(e);
+                reportFailure(droppedTotal == 0
+                    ? e
+                    : new IOException(
+                        $"待寫列超過上限 {CsvAppendTiming.MaxPendingRows}，已丟棄最舊的 {droppedTotal} 列", e));
             }
             catch
             {

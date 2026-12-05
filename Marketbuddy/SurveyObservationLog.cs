@@ -92,7 +92,7 @@ namespace Marketbuddy
             this.directory = directory;
             this.log = log;
             writer = new CsvAppendLog<Line>(gate, () => Path.Combine(directory, FileName), Header, Format,
-                e => log($"觀測記錄檔寫入失敗（{FileName}）：{e.GetType().Name}。這次啟動不再重複回報。"));
+                e => log($"觀測記錄檔寫入失敗（{FileName}）：{e.GetType().Name}：{e.Message}。還沒寫進去的列每隔幾秒重試；仍失敗時每 10 分鐘回報一次。"));
         }
 
         internal bool IsLoaded => Volatile.Read(ref loadState) == 2;

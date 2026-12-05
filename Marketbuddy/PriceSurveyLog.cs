@@ -127,8 +127,8 @@ namespace Marketbuddy
             // 要使用者回報的診斷。
             Log.Information(
                 e,
-                $"[Marketbuddy] 巡檢記錄檔寫入失敗（{FileName}）；這一輪的結果只留在畫面上，不會落地。" +
-                "本工作階段不再重複回報這個錯誤。");
+                $"[Marketbuddy] 巡檢記錄檔寫入失敗（{FileName}）；" +
+                "還沒寫進去的列留在記憶體裡、每隔幾秒重試（被別的程式鎖住時，關掉那個程式就會補寫；重開遊戲前沒寫進去的會消失）。仍失敗時每 10 分鐘回報一次。");
         }
 
         private static string Format(PriceSurveyRow row)
