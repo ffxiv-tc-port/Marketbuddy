@@ -118,6 +118,9 @@ namespace Marketbuddy
         }
     }
 
+    /// <summary>另一台對一則遠端指令的答覆（不可變）。<c>StatusSeq</c>＝收到這則結果當下的狀態序號：序號比它大的狀態是對方照做之後才拍的。</summary>
+    internal sealed record CommandResult(int Id, RemoteCommandKind Kind, bool Ok, string Why, DateTime AtUtc, long StatusSeq);
+
     /// <summary>認證後的一條連線：一個讀迴圈、一個寫迴圈，觀測一次只有一批在路上。</summary>
     internal sealed class LinkConnection : IDisposable
     {
@@ -477,8 +480,10 @@ namespace Marketbuddy
 
         internal string LastListResult { get; private set; } = string.Empty;
 
-        /// <summary><c>StatusSeq</c>＝收到這則結果當下的狀態序號：序號比它大的狀態是對方照做之後才拍的。</summary>
-        internal (int Id, RemoteCommandKind Kind, bool Ok, string Why, DateTime AtUtc, long StatusSeq)? LastCommandResult { get; private set; }
+        private CommandResult? lastCommandResult;
+
+        /// <summary>另一台對最近一則遠端指令的答覆。網路執行緒整個換參考，framework／繪製執行緒讀到的六欄一定屬於同一則。</summary>
+        internal CommandResult? LastCommandResult => Volatile.Read(ref lastCommandResult);
 
         internal bool IsConnected
         {
@@ -816,7 +821,7 @@ namespace Marketbuddy
                         throw new LinkProtocolException("bad-field");
                     var ok = message.Bool("ok");
                     var why = SurveyShare.CleanText(message.Str("why", 2048));
-                    LastCommandResult = (id, kind, ok, why, DateTime.UtcNow, StatusSeq);
+                    Volatile.Write(ref lastCommandResult, new CommandResult(id, kind, ok, why, DateTime.UtcNow, StatusSeq));
                     endpoint.Log(ok
                         ? $"遠端指令 #{id} {LinkJson.KindName(kind)}：另一台已照做。"
                         : $"遠端指令 #{id} {LinkJson.KindName(kind)}：另一台拒絕（{why}）。");
