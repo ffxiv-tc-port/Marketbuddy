@@ -75,8 +75,11 @@ namespace Marketbuddy
             observations = new SurveyObservationLog(PluginInterface.ConfigDirectory.FullName, m => Log.Information($"{LogTag} {m}"));
             progress = new SurveyRoundProgress(PluginInterface.ConfigDirectory.FullName, m => Log.Information($"{LogTag} {m}"));
             digest = new SurveyLinkDigest(DigestInterval, m => Log.Information($"{LogTag} {m}"), DateTime.UtcNow);
+            frameworkCalls = new FrameworkCallGate(frameworkQueue.Enqueue, FrameworkCallTimeout);
             _ = progress.BeginLoad();
         }
+
+        private readonly FrameworkCallGate frameworkCalls;
 
         /// <summary>代掃與全市場掃描的世界進度（存檔）。</summary>
         internal SurveyRoundProgress Progress => progress;
@@ -241,6 +244,7 @@ namespace Marketbuddy
                 clientPortInUse = c.SurveyLinkPort;
                 clientAddressInUse = c.SurveyLinkHostAddress;
                 clientKeyIdInUse = c.SurveyLinkClientKeyId;
+                frameworkCalls.FailPending("closing");
                 client?.Dispose();
                 client = null;
                 if (wantClient)
@@ -745,29 +749,7 @@ namespace Marketbuddy
             => OnFramework(() => survey.ExecuteRemote(command));
 
         /// <summary>排回 framework 執行緒做，並等它回答（有上限：遊戲卡住時回「逾時」而不是一直掛著）。</summary>
-        private async Task<string?> OnFramework(Func<string?> work)
-        {
-            var done = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            frameworkQueue.Enqueue(() =>
-            {
-                try
-                {
-                    done.TrySetResult(work());
-                }
-                catch (Exception e)
-                {
-                    done.TrySetResult(e.GetType().Name);
-                }
-            });
-            try
-            {
-                return await done.Task.WaitAsync(FrameworkCallTimeout).ConfigureAwait(false);
-            }
-            catch (TimeoutException)
-            {
-                return "timeout";
-            }
-        }
+        private Task<string?> OnFramework(Func<string?> work) => frameworkCalls.Call(work);
 
         // =====================================================================
         //  伺服器資訊欄（視窗關著也看得到有沒有在跑、有沒有斷線）
@@ -859,6 +841,7 @@ namespace Marketbuddy
 
             try
             {
+                frameworkCalls.FailPending("closing");
                 client?.Dispose();
             }
             catch

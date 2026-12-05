@@ -52,6 +52,7 @@ internal static class Program
             Run(nameof(BadObservationsAreRejected), BadObservationsAreRejected);
             Run(nameof(FutureObservationFromOtherComputerIsRejected), FutureObservationFromOtherComputerIsRejected);
             Run(nameof(DisposeLeavesNothingListening), DisposeLeavesNothingListening);
+            Run(nameof(DisposeWithCommandWaitingOnFrameworkIsQuick), DisposeWithCommandWaitingOnFrameworkIsQuick);
             Run(nameof(DigestWritesOneLinePerWindow), DigestWritesOneLinePerWindow);
             Run(nameof(ObservationLogCompactsKeepsLatestPendingAndCursor), ObservationLogCompactsKeepsLatestPendingAndCursor);
             Run(nameof(ObservationLogCompactsOnThreshold), ObservationLogCompactsOnThreshold);
@@ -237,7 +238,10 @@ internal static class Program
             return Task.FromResult<string?>(null);
         }
 
-        public Task<string?> HandleCommand(RemoteCommand command) => Task.FromResult(OnCommand(command));
+        public Func<RemoteCommand, Task<string?>>? OnCommandAsync;
+
+        public Task<string?> HandleCommand(RemoteCommand command)
+            => OnCommandAsync?.Invoke(command) ?? Task.FromResult(OnCommand(command));
     }
 
     private static (SurveyLinkHost Host, FakeEndpoint HostEp, SurveyLinkClient Client, FakeEndpoint ClientEp) Paired()
@@ -772,6 +776,51 @@ internal static class Program
             Thread.Sleep(200);
             Check("only the near-now one", hostEp.AcceptedCount == 1);
         }
+    }
+
+    /// <summary>
+    /// 指令正在等 framework 執行緒（而 framework 執行緒卡在 Dispose 裡、不會排乾佇列）：先 FailPending 再 Dispose 不必等到上限；
+    /// 排著的工作之後被排到也不照做。逾時回 timeout 的那件同樣不再照做。
+    /// </summary>
+    private static void DisposeWithCommandWaitingOnFrameworkIsQuick()
+    {
+        var (host, _, client, clientEp) = Paired();
+        using (host)
+        {
+            var parked = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+            var calls = new FrameworkCallGate(parked.Enqueue, TimeSpan.FromSeconds(15));
+            var ran = 0;
+            clientEp.OnCommandAsync = _ => calls.Call(() =>
+            {
+                Interlocked.Increment(ref ran);
+                return null;
+            });
+            host.SendCommand(RemoteCommandKind.Pause, "L1", []);
+            Check("command parked on framework", WaitFor(() => parked.Count == 1));
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            calls.FailPending("closing");
+            client.Dispose();
+            sw.Stop();
+            Console.WriteLine($"  dispose with a parked framework call: {sw.ElapsedMilliseconds} ms");
+            Check("dispose does not wait for the framework thread", sw.ElapsedMilliseconds < 500, $"{sw.ElapsedMilliseconds} ms");
+            while (parked.TryDequeue(out var action))
+                action();
+            Check("parked command not run after closing", Volatile.Read(ref ran) == 0);
+        }
+
+        var late = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        var shortGate = new FrameworkCallGate(late.Enqueue, TimeSpan.FromMilliseconds(100));
+        var lateRan = 0;
+        var answer = shortGate.Call(() =>
+        {
+            Interlocked.Increment(ref lateRan);
+            return null;
+        }).GetAwaiter().GetResult();
+        while (late.TryDequeue(out var action))
+            action();
+        Check("timed-out call answers timeout", answer == "timeout", answer ?? "null");
+        Check("timed-out call is not run later", Volatile.Read(ref lateRan) == 0);
     }
 
     private static void DisposeLeavesNothingListening()

@@ -68,6 +68,56 @@ namespace Marketbuddy
         internal static TimeSpan DisposeWait = TimeSpan.FromSeconds(2);
     }
 
+    /// <summary>
+    /// 網路執行緒「排回 framework 執行緒做、等它回答」的那幾件事（收清單、收指令）。
+    /// 🔴 收掉連線前先 <see cref="FailPending"/>：等著的一律回那個原因、排著的之後也不再照做，
+    /// 否則 Dispose 要等讀迴圈，讀迴圈在等 framework 執行緒，而 framework 執行緒正卡在 Dispose 裡。
+    /// 逾時同理：回了 timeout 的那件之後也不照做（不在對方已經放棄之後才執行指令）。
+    /// </summary>
+    internal sealed class FrameworkCallGate(Action<Action> enqueue, TimeSpan timeout)
+    {
+        private readonly ConcurrentDictionary<TaskCompletionSource<string?>, byte> pending = new();
+
+        internal async Task<string?> Call(Func<string?> work)
+        {
+            var done = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            pending[done] = 0;
+            enqueue(() =>
+            {
+                if (done.Task.IsCompleted)
+                    return;
+                try
+                {
+                    done.TrySetResult(work());
+                }
+                catch (Exception e)
+                {
+                    done.TrySetResult(e.GetType().Name);
+                }
+            });
+            try
+            {
+                return await done.Task.WaitAsync(timeout).ConfigureAwait(false);
+            }
+            catch (TimeoutException)
+            {
+                done.TrySetResult("timeout");
+                return await done.Task.ConfigureAwait(false);
+            }
+            finally
+            {
+                pending.TryRemove(done, out _);
+            }
+        }
+
+        /// <summary>等著的全部以 <paramref name="reason"/> 回答；排著的工作之後被排到時不再照做。</summary>
+        internal void FailPending(string reason)
+        {
+            foreach (var done in pending.Keys)
+                done.TrySetResult(reason);
+        }
+    }
+
     /// <summary>認證後的一條連線：一個讀迴圈、一個寫迴圈，觀測一次只有一批在路上。</summary>
     internal sealed class LinkConnection : IDisposable
     {
