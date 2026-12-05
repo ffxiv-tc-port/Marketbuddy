@@ -386,7 +386,7 @@ namespace Marketbuddy
                 : $"{span.Minutes}:{span.Seconds:00}";
         }
 
-        private static string FormatAge(DateTime atUtc)
+        internal static string FormatAge(DateTime atUtc)
         {
             var age = DateTime.UtcNow - atUtc;
             if (age.TotalMinutes < 1)
@@ -470,10 +470,10 @@ namespace Marketbuddy
         /// 上一個項目有沒有被指到（判準與 <see cref="Tooltip"/> 相同）。
         /// 提示文字要當場組的（帶參數、要查表、要算時間）先問這個，沒指到就不組。
         /// </summary>
-        private static bool TooltipHovered() => ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled);
+        internal static bool TooltipHovered() => ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled);
 
         /// <summary>長說明放 tooltip，不占列上版面。</summary>
-        private static void Tooltip(string text)
+        internal static void Tooltip(string text)
         {
             // 接在停用控制項後面的說明多半正是「為什麼不能按」，不帶這個旗標就永遠畫不出來。
             if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))

@@ -10,6 +10,7 @@ using Lumina.Excel.Sheets;
 using Marketbuddy.Common;
 using static Marketbuddy.Common.Dalamud;
 using static Marketbuddy.Common.ImGuiEx;
+using static Marketbuddy.PriceSurveyWindow;
 
 namespace Marketbuddy
 {
@@ -455,8 +456,8 @@ namespace Marketbuddy
             if (TooltipHovered())
                 Tooltip(row.Stale
                     ? "Every world's data for this quality is older than ?? hours; this is the cheapest of the old ones (??)."
-                        .Loc(MarketLookupModel.StaleHours, FormatAge(row.Obs.AtUtc))
-                    : "Seen ??.".Loc(FormatAge(row.Obs.AtUtc)));
+                        .Loc(MarketLookupModel.StaleHours, FormatAgeOrUnknown(row.Obs.AtUtc))
+                    : "Seen ??.".Loc(FormatAgeOrUnknown(row.Obs.AtUtc)));
         }
 
         private void DrawTable()
@@ -541,7 +542,7 @@ namespace Marketbuddy
                         : "Sales in the last 7 days on the page the game sent with this lookup.".Loc());
 
             ImGui.TableNextColumn();
-            ImGui.TextUnformatted(row.HasData ? FormatAge(row.Obs.AtUtc) : MarketLookupModel.Unknown);
+            ImGui.TextUnformatted(row.HasData ? FormatAgeOrUnknown(row.Obs.AtUtc) : MarketLookupModel.Unknown);
             if (row.Stale && TooltipHovered())
                 Tooltip("Older than ?? hours: prices may have moved since.".Loc(MarketLookupModel.StaleHours));
 
@@ -597,7 +598,7 @@ namespace Marketbuddy
             }
 
             ImGui.TextUnformatted(DrawText.Concat(DrawText.Concat(DrawText.N0(price), hq ? DrawText.Concat(" ", "HQ".Loc()) : string.Empty),
-                DrawText.Concat(" · ", FormatAge(at))));
+                DrawText.Concat(" · ", FormatAgeOrUnknown(at))));
             if (TooltipHovered())
                 Tooltip("Sold at ?? (local time).".Loc(at.ToLocalTime().ToString("yyyy-MM-dd HH:mm")));
         }
@@ -609,32 +610,8 @@ namespace Marketbuddy
             _ => source,
         };
 
-        private static string FormatAge(DateTime atUtc)
-        {
-            if (atUtc == DateTime.MinValue)
-                return MarketLookupModel.Unknown;
-            var age = DateTime.UtcNow - atUtc;
-            if (age.TotalMinutes < 1)
-                return "just now".Loc();
-            if (age.TotalHours < 1)
-                return DrawText.Loc("?? minute(s) ago", (int)age.TotalMinutes);
-            if (age.TotalDays < 1)
-                return DrawText.Loc("?? hour(s) ago", (int)age.TotalHours);
-            return DrawText.Loc("?? day(s) ago", (int)age.TotalDays);
-        }
-
-        private static bool TooltipHovered() => ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled);
-
-        private static void Tooltip(string text)
-        {
-            if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                return;
-            ImGui.BeginTooltip();
-            ImGui.PushTextWrapPos(ImGui.GetFontSize() * 30f);
-            ImGui.TextUnformatted(text);
-            ImGui.PopTextWrapPos();
-            ImGui.EndTooltip();
-        }
+        private static string FormatAgeOrUnknown(DateTime atUtc)
+            => atUtc == DateTime.MinValue ? MarketLookupModel.Unknown : FormatAge(atUtc);
 
         private static void Grey(string text)
         {
