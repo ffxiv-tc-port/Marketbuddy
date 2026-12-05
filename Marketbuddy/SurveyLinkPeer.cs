@@ -291,10 +291,16 @@ namespace Marketbuddy
                     if (saleElement is { } se)
                     {
                         var summary = LinkJson.ReadSales(se);
-                        obs = obs with { Sales = SurveyShare.Validate(summary, now) == null ? summary : default };
+                        obs = obs with
+                        {
+                            Sales = SurveyShare.Validate(summary, now) == null && !SurveyShare.SalesFromTheFuture(summary, now)
+                                ? summary
+                                : default,
+                        };
                     }
 
-                    why = SurveyShare.Validate(obs, endpoint.KnownItem, endpoint.KnownWorld, now);
+                    why = SurveyShare.Validate(obs, endpoint.KnownItem, endpoint.KnownWorld, now)
+                          ?? SurveyShare.IncomingClockCheck(obs.AtUtc, now);
                 }
                 if (why == null)
                     rows.Add(obs);
@@ -308,7 +314,8 @@ namespace Marketbuddy
                 if (!LinkJson.TryReadWorld(element, "imported", out var world))
                     why = "bad-world-row";
                 else
-                    why = SurveyShare.Validate(world, endpoint.KnownWorld, now);
+                    why = SurveyShare.Validate(world, endpoint.KnownWorld, now)
+                          ?? SurveyShare.IncomingClockCheck(world.AtUtc, now);
                 if (why == null)
                     worlds.Add(world);
                 else
@@ -1328,7 +1335,8 @@ namespace Marketbuddy
             var now = DateTime.UtcNow;
             foreach (var e in m.Array("worlds", SurveyShare.MaxWorldsPerMessage).EnumerateArray())
             {
-                if (LinkJson.TryReadWorld(e, "imported", out var row) && SurveyShare.Validate(row, endpoint.KnownWorld, now) == null)
+                if (LinkJson.TryReadWorld(e, "imported", out var row) && SurveyShare.Validate(row, endpoint.KnownWorld, now) == null
+                    && SurveyShare.IncomingClockCheck(row.AtUtc, now) == null)
                     worlds.Add(row);
             }
 

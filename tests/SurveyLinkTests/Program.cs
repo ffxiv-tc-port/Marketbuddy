@@ -50,6 +50,7 @@ internal static class Program
             Run(nameof(ClientRestartKeepsQueuedObservations), ClientRestartKeepsQueuedObservations);
             Run(nameof(MergedWorldIsNotOtherCharacter), MergedWorldIsNotOtherCharacter);
             Run(nameof(BadObservationsAreRejected), BadObservationsAreRejected);
+            Run(nameof(FutureObservationFromOtherComputerIsRejected), FutureObservationFromOtherComputerIsRejected);
             Run(nameof(DisposeLeavesNothingListening), DisposeLeavesNothingListening);
             Run(nameof(DigestWritesOneLinePerWindow), DigestWritesOneLinePerWindow);
             Run(nameof(ObservationLogCompactsKeepsLatestPendingAndCursor), ObservationLogCompactsKeepsLatestPendingAndCursor);
@@ -750,6 +751,27 @@ internal static class Program
         Check("mapped v4", SurveyShare.IsPrivateAddress(IPAddress.Parse("::ffff:10.0.0.5")));
         Check("endpoint parse", SurveyShare.TryParseEndpoint("192.168.1.10:5000", 47835, out var ep) && ep.Port == 5000
                                 && !SurveyShare.TryParseEndpoint("example.com", 47835, out _));
+    }
+
+    /// <summary>另一台時鐘快了好幾小時：那筆觀測拒收（否則會一直壓過真的新資料）；快幾分鐘以內照收。</summary>
+    private static void FutureObservationFromOtherComputerIsRejected()
+    {
+        var now = DateTime.UtcNow;
+        Check("+2h rejected", SurveyShare.IncomingClockCheck(now.AddHours(2), now) == "future-time");
+        Check("+4min accepted", SurveyShare.IncomingClockCheck(now.AddMinutes(4), now) == null);
+        Check("past accepted", SurveyShare.IncomingClockCheck(now.AddDays(-3), now) == null);
+
+        var (host, hostEp, client, clientEp) = Paired();
+        using (host)
+        using (client)
+        {
+            clientEp.Log.RecordLocal(Obs(0) with { AtUtc = DateTime.UtcNow.AddHours(2), ItemId = 5800 });
+            clientEp.Log.RecordLocal(Obs(0) with { AtUtc = DateTime.UtcNow.AddMinutes(1), ItemId = 5801 });
+            Check("near-now one arrives", WaitFor(() => hostEp.AcceptedCount == 1), hostEp.AcceptedCount.ToString());
+            Check("future one skipped and logged", WaitFor(() => hostEp.Logged("future-time=1")));
+            Thread.Sleep(200);
+            Check("only the near-now one", hostEp.AcceptedCount == 1);
+        }
     }
 
     private static void DisposeLeavesNothingListening()

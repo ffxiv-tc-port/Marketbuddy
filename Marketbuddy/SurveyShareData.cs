@@ -187,6 +187,20 @@ namespace Marketbuddy
             return Validate(o.Sales, nowUtc);
         }
 
+        /// <summary>
+        /// 另一台送來的時間最多可以比這台的時鐘快多少。🔑 只套在網路收進來的資料：未來時間會一直壓過真的新資料；
+        /// 讀自己的檔仍用 <see cref="Validate(in MarketObservation, Func{uint,bool}?, Func{uint,bool}?, DateTime)"/> 的一天，免得時鐘調過之後丟掉自己的舊列。
+        /// </summary>
+        internal static TimeSpan MaxIncomingClockAhead => TimeSpan.FromMinutes(5);
+
+        /// <returns>null＝通過；"future-time"＝比這台的時鐘快太多。</returns>
+        internal static string? IncomingClockCheck(DateTime atUtc, DateTime nowUtc)
+            => atUtc > nowUtc + MaxIncomingClockAhead ? "future-time" : null;
+
+        /// <summary>收到的成交摘要裡有比這台時鐘快太多的時間＝整份當不知道。</summary>
+        internal static bool SalesFromTheFuture(in SaleSummary s, DateTime nowUtc)
+            => s.Known && (IncomingClockCheck(s.LastNqUtc, nowUtc) != null || IncomingClockCheck(s.LastHqUtc, nowUtc) != null);
+
         /// <returns>null＝通過；否則是拒收原因代碼。不知道的摘要一律通過（內容不會被讀）。</returns>
         internal static string? Validate(in SaleSummary s, DateTime nowUtc)
         {
