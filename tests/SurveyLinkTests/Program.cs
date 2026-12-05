@@ -37,6 +37,7 @@ internal static class Program
         {
             Run(nameof(PairThenConnect), PairThenConnect);
             Run(nameof(WrongKeyIsRefusedBothWays), WrongKeyIsRefusedBothWays);
+            Run(nameof(PeerResetRightAfterAuthLeavesNoGhost), PeerResetRightAfterAuthLeavesNoGhost);
             Run(nameof(ReplayedFrameIsRejected), ReplayedFrameIsRejected);
             Run(nameof(OversizeAndHalfFramesAreDropped), OversizeAndHalfFramesAreDropped);
             Run(nameof(RevokeDisconnectsAndRefuses), RevokeDisconnectsAndRefuses);
@@ -323,6 +324,42 @@ internal static class Program
             }));
             var reject2 = LinkMessage.Parse(Read(s2));
             Check("unknown key id rejected", reject2.Type == "reject" && reject2.Str("why") == "unknown-key");
+        }
+    }
+
+    /// <summary>對方認證完立刻重設連線（welcome 可能送不出去）：主機不留下一條沒有讀寫迴圈的「已連線」。</summary>
+    private static void PeerResetRightAfterAuthLeavesNoGhost()
+    {
+        var (host, hostEp, client, clientEp) = Paired();
+        using (host)
+        {
+            client.Dispose();
+            Check("host drops the real client", WaitFor(() => !host.IsConnected));
+            var (keyId, key) = clientEp.Key!.Value;
+            var ghosts = 0;
+            for (var i = 0; i < 25; i++)
+            {
+                var raw = new TcpClient();
+                raw.Connect(IPAddress.Loopback, host.Port);
+                var s = raw.GetStream();
+                var cn = LinkCrypto.Random(LinkCrypto.NonceBytes);
+                Write(s, LinkJson.Build("hello", w =>
+                {
+                    w.WriteNumber("v", 1);
+                    w.WriteString("keyId", keyId);
+                    w.WriteBase64String("cn", cn);
+                }));
+                var challenge = LinkMessage.Parse(Read(s));
+                var hn = challenge.Bytes("hn", LinkCrypto.NonceBytes, LinkCrypto.NonceBytes);
+                Write(s, LinkJson.Build("auth", w => w.WriteBase64String("cp", LinkCrypto.Mac(key, "client-proof", cn, hn))));
+                raw.Client.LingerState = new LingerOption(true, 0);
+                raw.Close();
+                if (!WaitFor(() => !host.IsConnected, 3000))
+                    ghosts++;
+            }
+
+            Check("no ghost connection after peer reset", ghosts == 0, $"ghosts={ghosts}/25");
+            Check("host accepted at least one auth", hostEp.Logged("另一台已連上") || hostEp.Logged("連線處理失敗"));
         }
     }
 

@@ -571,15 +571,26 @@ namespace Marketbuddy
                 LastConnectedUtc = DateTime.UtcNow;
                 LatestStatus = null;
                 Interlocked.Increment(ref connectionSerial);
-                await session.SendAsync(LinkJson.Build("welcome"), cts.Token).ConfigureAwait(false);
-                endpoint.Log($"另一台已連上：{address}{(replaced != null ? "（取代先前那條連線）" : string.Empty)}。");
-
-                await connection.RunAsync().ConfigureAwait(false);
-                LastDisconnectedUtc = DateTime.UtcNow;
-                lock (gate)
+                // welcome 送不出去（對方已重設）時也要收掉這條：IsOpen 只看「沒 Dispose、沒取消」，留著就是假的已連線。
+                try
                 {
-                    if (current == connection)
-                        current = null;
+                    await session.SendAsync(LinkJson.Build("welcome"), cts.Token).ConfigureAwait(false);
+                    endpoint.Log($"另一台已連上：{address}{(replaced != null ? "（取代先前那條連線）" : string.Empty)}。");
+                    await connection.RunAsync().ConfigureAwait(false);
+                }
+                catch
+                {
+                    connection.Dispose();
+                    throw;
+                }
+                finally
+                {
+                    LastDisconnectedUtc = DateTime.UtcNow;
+                    lock (gate)
+                    {
+                        if (current == connection)
+                            current = null;
+                    }
                 }
 
                 endpoint.Log($"另一台斷線：{address}（{connection.CloseReason}）。");
