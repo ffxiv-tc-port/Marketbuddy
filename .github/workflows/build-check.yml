@@ -3,7 +3,7 @@ name: Build Check
 
 on:
   push:
-    branches: [tc-7.30]
+    branches: ['tc-*']
     paths-ignore:
       - '**.md'
       - '**/LICENSE*'
