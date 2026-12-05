@@ -73,6 +73,11 @@ namespace Marketbuddy
         /// </summary>
         private const int ManyPagesGapMs = 2700;
 
+        /// <summary>上一件 ≥9 頁時下一發改等 <see cref="VeryManyPagesGapMs"/>：2700 ms 仍幾乎必拒，約 4.5 秒才穩定通過。</summary>
+        private const int VeryManyPagesListingThreshold = 80;
+
+        private const int VeryManyPagesGapMs = 4500;
+
         private static int intervalMs = StartIntervalMs;
 
         // 上一次送出的道具，以及伺服器對它的第一筆成功答覆（0＝還沒有）。
@@ -129,7 +134,9 @@ namespace Marketbuddy
         /// <paramref name="prevListingCount"/> 為 -1＝不知道（沒答覆、被拒、對不上），一律照 <paramref name="interval"/>。
         /// </summary>
         internal static int RequiredGapMs(int interval, int prevListingCount)
-            => prevListingCount > ManyPagesListingThreshold ? Math.Max(interval, ManyPagesGapMs) : interval;
+            => prevListingCount > VeryManyPagesListingThreshold ? Math.Max(interval, VeryManyPagesGapMs)
+                : prevListingCount > ManyPagesListingThreshold ? Math.Max(interval, ManyPagesGapMs)
+                : interval;
 
         /// <summary>掛單數換算成市場板分頁數（每頁 10 筆，無條件進位）。</summary>
         internal static int PagesOf(int listingCount) => listingCount <= 0 ? 0 : (listingCount + 9) / 10;
@@ -310,7 +317,8 @@ namespace Marketbuddy
                 $"refusals {seenRefusals}/{seenRequests} = {rate:F1}% (break-even {100.0 * StepMs / (StartIntervalMs + StepMs):F0}%), " +
                 $"session-effective={EffectiveMs(intervalMs, seenRefusals / (double)seenRequests):F0} ms/slot, " +
                 $"absorbed={absorbedRefusals} widened={widenCount} narrowed={narrowCount}, " +
-                $"heldForPrevPages={heldForPagesCount} (>{ManyPagesListingThreshold} listings -> {ManyPagesGapMs} ms), " +
+                $"heldForPrevPages={heldForPagesCount} (>{ManyPagesListingThreshold} listings -> {ManyPagesGapMs} ms, " +
+                $">{VeryManyPagesListingThreshold} -> {VeryManyPagesGapMs} ms), " +
                 $"nextProbeAfter={narrowAfter} requests (since last change: {requestsSinceChange})");
         }
 
