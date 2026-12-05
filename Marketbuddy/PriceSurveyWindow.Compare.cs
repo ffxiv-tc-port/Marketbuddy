@@ -1,12 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
-using System.Text;
 using System.Threading.Tasks;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.Text;
 using Dalamud.Interface.Colors;
-using Dalamud.Interface.Utility.Raii;
 using Lumina.Excel.Sheets;
 using Marketbuddy.Common;
 using static Marketbuddy.Common.Dalamud;

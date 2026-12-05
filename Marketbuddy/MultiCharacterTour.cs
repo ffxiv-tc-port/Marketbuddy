@@ -287,9 +287,6 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
     /// <summary>這個功能有沒有武裝（＝正在等 AutoRetainer 叫號）。</summary>
     public bool IsArmed => armed;
 
-    /// <summary>此刻是不是正握著 AutoRetainer 的控制權在做事。</summary>
-    public bool IsWorking => pendingFinish;
-
     public int RoundTargets => roundTargets;
 
     public int RoundCompleted => roundDone + roundSkipped;

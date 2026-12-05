@@ -37,7 +37,6 @@ namespace Marketbuddy.Common
 
         public bool IsRunning => current != null || pending.Count > 0;
         public int PendingCount => pending.Count + (current != null ? 1 : 0);
-        public string? CurrentName => current?.Name;
 
         /// <summary>Fired when the queue aborts (explicit Abort, watchdog timeout or task exception).</summary>
         public event Action<string>? Aborted;

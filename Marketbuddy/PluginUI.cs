@@ -1,5 +1,4 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Numerics;
 using Dalamud.Interface;
 using Dalamud.Interface.Colors;
@@ -76,13 +75,6 @@ namespace Marketbuddy
         {
             MarketLookup.Dispose();
         }
-
-        /// <summary>
-        /// 兩塊側邊面板之間的垂直間距。單純是視覺留白——**不是**排版邏輯的一部分：
-        /// 即時掛單面板的位置是從重掛面板**實際量到的下緣**算出來的，不是猜的高度，
-        /// 所以重掛面板長高長矮（堆疊列開關、佇列列出現、跑起來變成進度列）都不會重疊。
-        /// </summary>
-        private const float SidePanelGap = 4f;
 
         /// <summary>出售品視窗旁那一欄貼基準點的那一塊、與僱員選單旁巡迴面板，最近一次畫出來的尺寸（換成固定位置時用）。</summary>
         internal static Vector2 SideColumnAnchorPanelSize;

@@ -34,9 +34,6 @@ namespace Marketbuddy
 
         internal static bool IsLocked => lockCount > 0;
 
-        /// <summary>設定視窗用：目前掛著幾把鎖。</summary>
-        internal static int LockCount => lockCount;
-
         /// <summary>
         /// 設定視窗用：把鎖的名字拍成快照再交出去。
         /// 🔴 直接列舉集合會與 IPC 執行緒的插入並行 ⇒ 擲例外或讀到壞掉的內容。

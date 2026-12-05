@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -403,7 +402,6 @@ namespace Marketbuddy
         internal SurveyLinkHost(ISurveyLinkHostEndpoint endpoint) => this.endpoint = endpoint;
 
         internal int Port { get; private set; }
-        internal bool IsListening => listener != null && Volatile.Read(ref disposed) == 0;
         internal PairingRequest? PendingPairing => pending;
         internal string ClientAddress { get; private set; } = string.Empty;
         internal DateTime LastConnectedUtc { get; private set; } = DateTime.MinValue;
@@ -949,7 +947,6 @@ namespace Marketbuddy
         internal string PairCode { get; private set; } = string.Empty;
         internal DateTime NextRetryUtc { get; private set; } = DateTime.MinValue;
         internal DateTime LastConnectedUtc { get; private set; } = DateTime.MinValue;
-        internal IPEndPoint Host => hostEndpoint;
 
         internal void Start() => loop = Task.Run(RunLoop);
 

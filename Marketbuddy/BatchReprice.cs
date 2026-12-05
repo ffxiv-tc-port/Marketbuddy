@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
 using Dalamud.Game.ClientState.Keys;
 using Dalamud.Game.Network.Structures;
 using Dalamud.Game.Text;
@@ -243,9 +242,6 @@ namespace Marketbuddy
         private const int OwnRetainersOthersOff = -2;
         private int ownRetainerOthersKnown = OwnRetainersOthersOff;
         private readonly HashSet<ulong> currentCharacterRetainerIds = new();
-
-        /// <summary>Fired when a batch runs to completion (all slots processed).</summary>
-        public event System.Action? BatchFinished;
 
         /// <summary>Fired when a batch is cancelled or aborted, with the reason.</summary>
         public event System.Action<string>? BatchAborted;
@@ -2284,8 +2280,6 @@ namespace Marketbuddy
             // 🔴 這裡在 Framework.Update → queue.Update() 的鏈上（OnFrameworkUpdate），是主執行緒。
             if (ExternalDriverActive?.Invoke() != true && !quickRepriceBatch && !delistOnlyBatch)
                 TataruPraiseIPC.TryPraise("單僱員重掛完成");
-
-            BatchFinished?.Invoke();
         }
 
         /// <summary>Set once the stale-sell-list hint has been shown this session.</summary>

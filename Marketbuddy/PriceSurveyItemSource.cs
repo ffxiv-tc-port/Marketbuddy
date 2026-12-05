@@ -31,18 +31,6 @@ namespace Marketbuddy
 
         /// <summary>要在畫面上提醒使用者的一句話（例如「這個來源只涵蓋眼前這一位僱員」）。</summary>
         public string? Note;
-
-        /// <summary>要查幾次伺服器（同一件道具的 HQ／NQ 共用一次查詢）。</summary>
-        public int DistinctItemCount
-        {
-            get
-            {
-                var seen = new HashSet<uint>();
-                foreach (var item in Items)
-                    seen.Add(item.ItemId);
-                return seen.Count;
-            }
-        }
     }
 
     /// <summary>

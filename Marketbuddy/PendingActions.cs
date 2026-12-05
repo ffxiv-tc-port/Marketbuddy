@@ -182,18 +182,6 @@ namespace Marketbuddy
 
         private static string? cachedFilePath;
 
-        /// <summary>目前清單裡的列數（含已跳過的）。</summary>
-        internal static int Count
-        {
-            get
-            {
-                lock (Gate)
-                {
-                    return Rows.Count;
-                }
-            }
-        }
-
         /// <summary>正在讀檔嗎（UI 顯示用）。</summary>
         internal static bool IsLoading => loadTask != null;
 

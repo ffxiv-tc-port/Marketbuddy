@@ -2,7 +2,6 @@ using System;
 using Dalamud.Game.Network.Structures;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.UI.Info;
-using Marketbuddy.Common;
 using static Marketbuddy.Common.Dalamud;
 using CSFramework = FFXIVClientStructs.FFXIV.Client.System.Framework.Framework;
 

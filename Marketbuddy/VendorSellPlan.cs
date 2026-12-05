@@ -86,8 +86,6 @@ namespace Marketbuddy
         private VendorSellKey stagedKey;
         private VendorSellSnapshot? staged;
 
-        public int Count => byKey.Count;
-
         public bool Has(VendorSellKey key) => byKey.ContainsKey(key);
 
         public VendorSellSnapshot BeforeOf(VendorSellKey key)

@@ -41,9 +41,6 @@ namespace Marketbuddy
         /// <summary>檔案讀完了沒；沒讀完之前一律不跳過（＝舊行為）。</summary>
         internal static bool Loaded => loaded;
 
-        /// <summary>內容每變一次 +1（UI 判斷要不要重算用）。</summary>
-        internal static long Revision => Interlocked.Read(ref revision);
-
         internal static int Count
         {
             get

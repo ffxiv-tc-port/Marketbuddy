@@ -1,12 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Numerics;
-using Dalamud.Interface;
 using Dalamud.Interface.Colors;
-using Dalamud.Interface.Utility;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Bindings.ImGui;
-using Marketbuddy.Common;
 using static Marketbuddy.Common.ImGuiEx;
 
 namespace Marketbuddy

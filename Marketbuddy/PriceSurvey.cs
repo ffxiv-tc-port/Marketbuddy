@@ -5,7 +5,6 @@ using System.Threading.Tasks;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.Network.Structures;
 using Dalamud.Plugin.Services;
-using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Client.UI.Info;
 using Lumina.Excel.Sheets;
 using static Marketbuddy.Common.Dalamud;
@@ -393,7 +392,6 @@ namespace Marketbuddy
         internal int Total => itemQueue.Count;
         internal int Processed => queueIndex;
         internal uint CurrentItemId => currentItemId;
-        internal uint WorldId => worldId;
         internal string WorldName => worldName;
         internal int RecordedRows => recordedRows;
         internal int SkippedAlreadyDone => skippedAlreadyDone;
@@ -452,9 +450,6 @@ namespace Marketbuddy
 
         /// <summary>自動續跑武裝中嗎。</summary>
         internal bool IsTourArmed => tourArmed;
-
-        /// <summary>自動續跑走到哪一步（沒武裝時是 <see cref="TourPhase.Off"/>）。</summary>
-        internal TourPhase TourState => tourPhase;
 
         /// <summary>這一輪武裝已經換過幾個世界。</summary>
         internal int TourWorldsChanged => tourWorldsChanged;

@@ -146,9 +146,6 @@ namespace Marketbuddy
 
         private static bool initialized;
 
-        /// <summary>目前快取裡的道具數（不分新鮮度）。</summary>
-        public static int Count => Cache.Count;
-
         public static void Init()
         {
             if (initialized)

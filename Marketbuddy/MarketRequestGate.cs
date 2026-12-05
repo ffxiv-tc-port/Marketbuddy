@@ -1,6 +1,5 @@
 using System;
 using System.Threading;
-using static Marketbuddy.Common.Dalamud;
 
 namespace Marketbuddy
 {
