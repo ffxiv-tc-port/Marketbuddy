@@ -180,25 +180,19 @@ namespace Marketbuddy
                     if (eventType == 35 && nodeParam != IntPtr.Zero) // && (*eventInfoStruct) != null ) // click
                         try
                         {
-                            //AtkUldManager uldManager = (*eventInfoStruct)->UldManager;
-#pragma warning disable IDE0004
-                            //casts are necessary
-                            var price = conf.UndercutUsePercent ? (int)((float)getPricePerItem(nodeParam) * (1f - (float)conf.UndercutPercent / 100f)) : getPricePerItem(nodeParam) - conf.UndercutPrice;
-#pragma warning restore IDE0004
-                            price =
-                                price < Configuration.MIN_PRICE ? Configuration.MIN_PRICE
-                                : price > Configuration.MAX_PRICE ? Configuration.MAX_PRICE
-                                : price;
-                            // 與重掛引擎同一支捨去規則（RelistPricing.ApplyUndercut 收尾用的那一支）。
-                            price = (int)RelistPricing.RoundDownToMultiple(
-                                price, conf.EffectiveRoundingMultiple(), conf.BatchMinPrice);
+                            var picked = getPricePerItem(nodeParam, out var unreadableWhy);
+                            if (RelistPricing.ComparePickPrice(picked, conf.UndercutRuleSnapshot()) is not { } price)
+                            {
+                                OnUnreadablePick(unreadableWhy);
+                                return;
+                            }
 
                             // 🔴 異常低價保護：點到的那一列如果就是整頁最便宜的、而且它比
                             //    下一位賣家便宜太多倍，那多半是對方少打一個 0。
                             //    ⚠️ 這裡刻意**只**用同業基準：手動上架時「我現在賣多少」根本不存在
                             //    （出售品視窗第一次上架時也是這條路），所以查不到掛單快取時一律放行 ——
                             //    寧可不擋，也不要擋住使用者自己按下去的那一下。
-                            if (TryBlockAnomalousPick(getPricePerItem(nodeParam)))
+                            if (TryBlockAnomalousPick(picked))
                                 return;
 
                             SetPrice(price);
@@ -584,8 +578,10 @@ namespace Marketbuddy
             return proxy == null ? 0 : proxy->SearchItemId;
         }
 
-        private unsafe int getPricePerItem(IntPtr /* AtkResNode* */ nodeParam)
+        /// <param name="why">回 0 時是哪一關沒過（給診斷 log）。</param>
+        private unsafe int getPricePerItem(IntPtr /* AtkResNode* */ nodeParam, out string why)
         {
+            why = string.Empty;
             var listAtkResNode = (AtkResNode*)nodeParam;
 
             // list item renderer component
@@ -594,18 +590,33 @@ namespace Marketbuddy
             DebugMessage(
                 $"component={(ulong)listAtkResNode->GetComponent():X}, childCount={listAtkResNode->ChildCount}, target={*(ulong*)nodeParam:X}, gotit={(ulong)listAtkComponentBase:X}");
 
-            if (listAtkComponentBase == null) return 0;
+            if (listAtkComponentBase == null)
+            {
+                why = "列元件是空的";
+                return 0;
+            }
+
             var uldManager = listAtkComponentBase->UldManager;
 
             var isMarketOpen = Commons.GetUnitBase("ItemSearch") != null;
             DebugMessage("1");
 
-            if (isMarketOpen) return 0;
+            if (isMarketOpen)
+            {
+                why = "市場板搜尋視窗開著";
+                return 0;
+            }
+
             DebugMessage("2");
 
             // NodeListCount 是上界的真值來源,但 NodeList 本身也可能還沒配置 ——
             // 兩個都要驗,只驗其中一個是半套。
-            if (uldManager.NodeListCount < 14 || uldManager.NodeList == null) return 0;
+            if (uldManager.NodeListCount < 14 || uldManager.NodeList == null)
+            {
+                why = $"列的節點數 {uldManager.NodeListCount}，少於預期的 14";
+                return 0;
+            }
+
             DebugMessage("3");
 
             var singlePriceNode = (AtkTextNode*)uldManager.NodeList[10];
@@ -614,6 +625,7 @@ namespace Marketbuddy
             if (singlePriceNode == null || singlePriceNode->AtkResNode.Type != NodeType.Text)
             {
                 DebugMessage($"singlePriceNode == null {singlePriceNode == null}");
+                why = "第 10 個節點不是文字";
                 return 0;
             }
 
@@ -626,8 +638,28 @@ namespace Marketbuddy
             DebugMessage(
                 $"priceString: '{priceString}', original: '{Commons.Utf8StringToString(singlePriceNode->NodeText)}'");
 
-            if (!int.TryParse(priceString, out var priceValue)) return 0;
+            if (!int.TryParse(priceString, out var priceValue) || priceValue <= 0)
+            {
+                why = $"價格文字解析不了：'{priceString}'";
+                return 0;
+            }
+
             return priceValue;
+        }
+
+        /// <summary>
+        /// 比價列讀不到單價：不填價、不確認，聊天欄說一聲。
+        /// 上架視窗沒開（市場板自己的搜尋）時本來就不會填價，安靜略過。
+        /// </summary>
+        private void OnUnreadablePick(string why)
+        {
+            if (Commons.GetUnitBase("RetainerSell") == null)
+                return;
+
+            Log.Information($"[Marketbuddy] 比價列讀不到單價（{why}）：這一下不填價、不自動確認。");
+            ChatGui.PrintError(
+                "[Marketbuddy] Could not read the unit price of that row, so no price was filled in and nothing was confirmed. Type the price in yourself."
+                    .Loc());
         }
 
         private void DebugMessage(string msg)

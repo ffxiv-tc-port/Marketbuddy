@@ -138,6 +138,13 @@ namespace Marketbuddy
             return RoundDownToMultiple(clamped, rule.RoundTo, rule.RoundFloor);
         }
 
+        /// <summary>
+        /// 點比價列時要填的價。🔴 <paramref name="pickedUnitPrice"/> ≤0＝那一列讀不到單價 ⇒ null（不填價、不確認）；
+        /// 不可以夾成 1 gil 往下走，自動確認開著時那就是 1 gil 上架。
+        /// </summary>
+        internal static int? ComparePickPrice(int pickedUnitPrice, UndercutRule rule)
+            => pickedUnitPrice <= 0 ? null : (int)ApplyUndercut(pickedUnitPrice, rule);
+
         /// <summary>把價格往下捨到 <paramref name="multiple"/> 的倍數（100 時 12,345 → 12,300）。</summary>
         /// <remarks>
         /// 契約：結果一定 ≤ <paramref name="price"/>（已經低於對手的價捨完仍低於對手）。
