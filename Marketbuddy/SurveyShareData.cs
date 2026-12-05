@@ -373,6 +373,35 @@ namespace Marketbuddy
     }
 
     /// <summary>
+    /// 代掃那台的「本機停過」門閂：這台按過暫停、停止、解除武裝或收到 Marketbuddy.StopAll 之後，
+    /// 主機遠端的開始與繼續一律拒絕，直到這台的使用者親手按開始、繼續、武裝，或重新勾選允許遠端控制。
+    /// 🔴 只會讓遠端更難啟動；暫停與停止照收。單執行緒（framework／繪製）呼叫，不加鎖。
+    /// </summary>
+    internal sealed class LocalHaltLatch
+    {
+        /// <summary>null＝沒有門閂；否則是設門閂的那個原因（已在地化）。</summary>
+        internal string? Reason { get; private set; }
+
+        /// <summary>同一個門閂期間只回報一次（聊天欄與 log）。</summary>
+        internal bool Announced { get; set; }
+
+        internal void Set(string reason)
+        {
+            Reason = reason;
+            Announced = false;
+        }
+
+        internal void ClearByLocalUser()
+        {
+            Reason = null;
+            Announced = false;
+        }
+
+        internal bool Blocks(RemoteCommandKind kind)
+            => Reason != null && kind is RemoteCommandKind.Start or RemoteCommandKind.FullStart or RemoteCommandKind.Resume;
+    }
+
+    /// <summary>
     /// 主機側：另一台在主機交辦的一輪（代掃或全市場）途中斷線，重連後那一輪已經不在，就回一次那個世界名（提示用）。
     /// 🔴 只回文字、不碰連線：市場自動化禁止事件驅動的自動接手，要接續一律由使用者再按開始。
     /// 單執行緒（framework）呼叫，不加鎖。

@@ -81,6 +81,9 @@ namespace Marketbuddy
             var reason = "stopped by ??".Loc(source);
             var stopped = new List<string>();
 
+            // 代掃那台：急停之後主機的開始／繼續要等這台親手按過才收（當下沒在掃也一樣）。
+            plugin.PriceSurvey?.NoteEmergencyStop(reason);
+
             // 多角色要先解除武裝：先停底下的巡迴的話，它會把這一角當成「跳過」接著跑下一角。
             Step("多角色重掛", () => plugin.MultiCharTour is { IsArmed: true } c && Run(() => c.Stop(reason)), stopped);
             Step("僱員巡迴", () => plugin.MultiTour is { IsRunning: true } t && Run(() => t.EmergencyStop(reason)), stopped);

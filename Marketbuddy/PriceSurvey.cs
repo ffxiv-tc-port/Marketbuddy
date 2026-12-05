@@ -524,8 +524,20 @@ namespace Marketbuddy
         {
             if (IsRunning)
                 return;
+            localHalt.ClearByLocalUser();
             startRequested = true;
         }
+
+        private readonly LocalHaltLatch localHalt = new();
+
+        /// <summary>這台本機停過、主機的開始與繼續要等這台親手按過才收（畫面用）；null＝沒有。</summary>
+        internal string? LocalHaltReason => localHalt.Reason;
+
+        /// <summary>這台使用者重新勾選「允許主機控制」：視同親手按過，解除本機停過的門閂。</summary>
+        internal void ClearLocalHaltByUser() => localHalt.ClearByLocalUser();
+
+        /// <summary>Marketbuddy.StopAll：不論這台當下有沒有在掃，都設門閂。</summary>
+        internal void NoteEmergencyStop(string reason) => localHalt.Set(reason);
 
         /// <summary>
         /// 🔴 <b>「去下一個世界」的唯一入口</b>，只由巡檢視窗上那顆按鈕呼叫，
@@ -551,6 +563,7 @@ namespace Marketbuddy
         {
             if (tourArmed)
                 return;
+            localHalt.ClearByLocalUser();
             armTourRequested = true;
         }
 
@@ -561,6 +574,7 @@ namespace Marketbuddy
         {
             if (tourArmed)
                 return;
+            localHalt.ClearByLocalUser();
             armFullRequested = true;
         }
 
@@ -571,6 +585,7 @@ namespace Marketbuddy
         {
             if (!tourArmed)
                 return;
+            localHalt.Set(reason);
             disarmTourRequested = reason;
         }
 
@@ -629,6 +644,7 @@ namespace Marketbuddy
         {
             if (!IsRunning && !IsPaused)
                 return;
+            localHalt.Set(reason);
             stopRequested = reason;
         }
 
@@ -640,6 +656,7 @@ namespace Marketbuddy
         {
             if (!IsRunning)
                 return;
+            localHalt.Set(reason);
             pauseRequested = reason;
         }
 
@@ -652,6 +669,7 @@ namespace Marketbuddy
         {
             if (!IsPaused)
                 return;
+            localHalt.ClearByLocalUser();
             resumeRequested = true;
         }
 
@@ -840,6 +858,8 @@ namespace Marketbuddy
             {
                 case RemoteCommandKind.Start:
                 {
+                    if (conf.SurveyLinkAllowRemoteControl && LocalHaltRefusal(command.Kind) is { } haltedStart)
+                        return haltedStart;
                     var block = RemoteStartBlockText(command.ListId);
                     if (block != null)
                         return block;
@@ -853,6 +873,8 @@ namespace Marketbuddy
 
                 case RemoteCommandKind.FullStart:
                 {
+                    if (conf.SurveyLinkAllowRemoteControl && LocalHaltRefusal(command.Kind) is { } haltedFull)
+                        return haltedFull;
                     var block = RemoteStartBlockText(null);
                     if (block != null)
                         return block;
@@ -875,6 +897,8 @@ namespace Marketbuddy
                         return RemoteBlockText("consent");
                     if (!IsPaused || !runByHost)
                         return "nothing from the host is paused here".Loc();
+                    if (LocalHaltRefusal(command.Kind) is { } haltedResume)
+                        return haltedResume;
                     if (RemoteBusyReason() is { } busy)
                         return busy;
                     if (!CanResume(out var why))
@@ -898,6 +922,8 @@ namespace Marketbuddy
         /// <summary>遠端開始現在會不會被拒；null＝不會。<paramref name="listId"/> 為 null＝不比對清單（狀態列預覽用）。</summary>
         private string? RemoteStartBlockText(string? listId)
         {
+            if (conf.SurveyLinkAllowRemoteControl && localHalt.Reason is { } halted)
+                return LocalHaltText(halted);
             var already = IsRunning || IsPaused || tourArmed
                 ? "this computer is already surveying (or has a paused round)".Loc()
                 : null;
@@ -951,6 +977,28 @@ namespace Marketbuddy
                 $"（{detail}）；沒有武裝、沒有開始任何事。");
             return "every world this computer can scan (??) was already fully surveyed for this list within the last ?? hour(s) (the \"skip items already surveyed\" setting)"
                 .Loc(names.ToString(), conf.PriceSurveySkipHours);
+        }
+
+        private static string LocalHaltText(string reason)
+            => "this computer was stopped here (??); press start or continue on this computer first".Loc(reason);
+
+        /// <summary>遠端的開始／繼續撞到本機停過的門閂：回拒絕原因，同一個門閂期間在這台聊天欄與 log 各說一次。</summary>
+        private string? LocalHaltRefusal(RemoteCommandKind kind)
+        {
+            if (!localHalt.Blocks(kind) || localHalt.Reason is not { } reason)
+                return null;
+            if (!localHalt.Announced)
+            {
+                localHalt.Announced = true;
+                Log.Information(
+                    $"[Marketbuddy] [巡檢連線] 主機要求{(kind == RemoteCommandKind.Resume ? "繼續" : "開始")}，但這台在本機停過（{reason}）；" +
+                    "拒絕，等這台的使用者親手按開始／繼續或重新勾選允許主機控制。");
+                ChatGui.Print(
+                    "[Marketbuddy] The host asked this computer to start or continue the price survey, but it was stopped here (??). Press start or continue here (or tick the box that allows the host again) to let the host take over again."
+                        .Loc(reason));
+            }
+
+            return LocalHaltText(reason);
         }
 
         private static string RemoteBlockText(string code) => code == "consent"

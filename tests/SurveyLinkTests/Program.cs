@@ -42,6 +42,7 @@ internal static class Program
             Run(nameof(RevokeDisconnectsAndRefuses), RevokeDisconnectsAndRefuses);
             Run(nameof(RemoteStartRefusalsTravelBack), RemoteStartRefusalsTravelBack);
             Run(nameof(RemoteStartGateOrder), RemoteStartGateOrder);
+            Run(nameof(LocalHaltRefusesRemoteStartAndResume), LocalHaltRefusesRemoteStartAndResume);
             Run(nameof(ListArrivesInChunks), ListArrivesInChunks);
             Run(nameof(ObservationsSyncIdempotentAndEachSideComputesOwn), ObservationsSyncIdempotentAndEachSideComputesOwn);
             Run(nameof(HostDropsMidRoundClientCarriesOnAndBackfills), HostDropsMidRoundClientCarriesOnAndBackfills);
@@ -471,6 +472,49 @@ internal static class Program
             Check("result records status seq", atResult <= host.StatusSeq, $"{atResult} vs {host.StatusSeq}");
             clientEp.Status = ClientStatus.Empty with { LoggedIn = true, Halt = "nothing left" };
             Check("later status has a higher seq", WaitFor(() => host.StatusSeq > atResult && host.LatestStatus is { Halt: "nothing left" }));
+        }
+    }
+
+    /// <summary>代掃那台本機停過（暫停、停止、急停）：主機的開始與繼續被拒，暫停與停止照收；這台親手按過才解。</summary>
+    private static void LocalHaltRefusesRemoteStartAndResume()
+    {
+        var latch = new LocalHaltLatch();
+        Check("fresh latch blocks nothing", !latch.Blocks(RemoteCommandKind.Resume) && !latch.Blocks(RemoteCommandKind.Start));
+
+        latch.Set("stopped by TCToolbox");
+        Check("halt blocks Resume", latch.Blocks(RemoteCommandKind.Resume));
+        Check("halt blocks Start", latch.Blocks(RemoteCommandKind.Start));
+        Check("halt blocks FullStart", latch.Blocks(RemoteCommandKind.FullStart));
+        Check("halt lets Pause through", !latch.Blocks(RemoteCommandKind.Pause));
+        Check("halt lets Stop through", !latch.Blocks(RemoteCommandKind.Stop));
+        Check("halt keeps its reason", latch.Reason == "stopped by TCToolbox");
+
+        latch.Announced = true;
+        latch.Set("Paused by the user");
+        Check("new halt announces again", !latch.Announced);
+
+        var (host, _, client, clientEp) = Paired();
+        using (host)
+        using (client)
+        {
+            clientEp.OnCommand = c => latch.Blocks(c.Kind) ? "halted" : null;
+
+            host.SendCommand(RemoteCommandKind.Resume, "L1", []);
+            Check("remote Resume refused after local halt",
+                WaitFor(() => host.LastCommandResult is { Ok: false, Why: "halted" }), host.LastCommandResult?.Why ?? "-");
+
+            var pauseId = host.SendCommand(RemoteCommandKind.Pause, "L1", []);
+            Check("remote Pause still accepted", WaitFor(() => host.LastCommandResult is { Ok: true } r && r.Id == pauseId));
+
+            host.SendCommand(RemoteCommandKind.Start, "L1", []);
+            Check("remote Start refused after local halt",
+                WaitFor(() => host.LastCommandResult is { Ok: false, Why: "halted" }));
+
+            latch.ClearByLocalUser();
+            Check("cleared latch blocks nothing", !latch.Blocks(RemoteCommandKind.Resume) && latch.Reason == null);
+            var resumeId = host.SendCommand(RemoteCommandKind.Resume, "L1", []);
+            Check("remote Resume accepted after local press",
+                WaitFor(() => host.LastCommandResult is { Ok: true } r && r.Id == resumeId));
         }
     }
 

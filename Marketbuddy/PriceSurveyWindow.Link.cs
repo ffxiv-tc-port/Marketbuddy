@@ -374,6 +374,7 @@ namespace Marketbuddy
                 {
                     conf.PriceSurveyEnabled = true;
                     conf.PriceSurveyAutoTour = true;
+                    survey.ClearLocalHaltByUser();
                 }
 
                 conf.Save();
@@ -382,6 +383,11 @@ namespace Marketbuddy
             Tooltip(
                 "Off by default. Ticking it also turns on the price survey and automatic world hopping on this computer, because a round from the host needs both. The host can only ever start, pause, continue or stop a survey round here - never list, reprice, delist or sell anything. A round is refused while this character is in a duty, an event, combat, a mini game, or while another plugin is moving it, and the reason is shown on the host. This computer's own Stop button and Marketbuddy.StopAll always win."
                     .Loc());
+
+            if (consent && survey.LocalHaltReason is { } halted)
+                Grey(DrawText.Loc(
+                    "Stopped here (??): the host cannot start or continue a round on this computer until you press start or continue here, or tick the box above again.",
+                    halted));
 
             if (survey.RemoteListId.Length > 0)
                 Grey(DrawText.Loc("List from the host: ?? item(s).", survey.RemoteListCount));
