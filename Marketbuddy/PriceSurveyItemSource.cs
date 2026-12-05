@@ -406,6 +406,9 @@ namespace Marketbuddy
             if (string.IsNullOrEmpty(path))
                 return result;
 
+            var layoutConfirmed = false;
+            var containerRows = 0;
+
             try
             {
                 if (!File.Exists(path))
@@ -422,6 +425,12 @@ namespace Marketbuddy
                         continue;
                     if (fields[FieldContainer] != "12002")
                         continue;
+
+                    containerRows++;
+                    // 與 TryFromInventoryToolsCsv 同一道版面校驗（刻意不合併兩個讀取器）。
+                    if (fields[FieldSortedContainer] == "12002" && fields[FieldSortedCategory] == ExpectedSortedCategory)
+                        layoutConfirmed = true;
+
                     if (!uint.TryParse(fields[FieldItemId], NumberStyles.Integer, CultureInfo.InvariantCulture,
                             out var itemId) || itemId == 0)
                         continue;
@@ -445,6 +454,13 @@ namespace Marketbuddy
             catch (Exception e)
             {
                 Log.Information(e, "[Marketbuddy] 待處理清單：讀取 InventoryTools 的 inventories.csv 位置資料失敗。");
+                return [];
+            }
+
+            if (containerRows > 0 && !layoutConfirmed)
+            {
+                Log.Information(
+                    "[Marketbuddy] 待處理清單：InventoryTools 的 inventories.csv 欄位版面與預期不符，位置資料已忽略。");
                 return [];
             }
 
