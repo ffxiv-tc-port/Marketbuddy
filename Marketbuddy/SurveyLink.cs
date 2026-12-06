@@ -579,6 +579,43 @@ namespace Marketbuddy
         /// <summary>🔴 只由主機畫面上使用者按的按鈕呼叫。</summary>
         internal void SendCommand(RemoteCommandKind kind) => host?.SendCommand(kind, LastPushedListId, []);
 
+        /// <summary>
+        /// 全艦隊急停的遠端那一半：另一台在跑主機交辦的巡檢（或連著但還沒收到狀態）就送「停止」。
+        /// 停止是唯一會因急停送出的指令；送不出去在聊天欄說一次。只在框架執行緒呼叫。
+        /// </summary>
+        /// <returns>true＝停止已送出。</returns>
+        internal bool StopHelperForEmergency(string reason)
+        {
+            var h = host;
+            if (h == null)
+                return false;
+            var status = h.LatestStatus;
+            if (!SurveyShare.ShouldSendEmergencyStop(h.IsConnected, status?.RemoteControlled, out var unreachable))
+            {
+                if (unreachable)
+                    AnnounceEmergencyStopNotSent();
+                return false;
+            }
+
+            var id = h.SendCommand(RemoteCommandKind.Stop, LastPushedListId, []);
+            if (id < 0)
+            {
+                AnnounceEmergencyStopNotSent();
+                return false;
+            }
+
+            Log.Information($"{LogTag} 急停（{reason}）：已送停止給另一台（指令 #{id}）。");
+            return true;
+        }
+
+        private static void AnnounceEmergencyStopNotSent()
+        {
+            Log.Information($"{LogTag} 急停：另一台最後的狀態是在跑主機交辦的巡檢，但沒連著，停止送不出去。");
+            ChatGui.PrintError("[Marketbuddy] " +
+                               "Emergency stop could not reach the other computer (not connected); its last status said it was surveying for this computer. Stop it on that computer."
+                                   .Loc());
+        }
+
         /// <summary>主機畫面：請另一台跑一輪全市場掃描（不帶清單，那台用自己的道具表）。🔴 只由使用者按的按鈕呼叫。</summary>
         internal void SendFullMarketStart()
         {

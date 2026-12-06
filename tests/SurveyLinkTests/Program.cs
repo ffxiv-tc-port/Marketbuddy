@@ -43,6 +43,7 @@ internal static class Program
             Run(nameof(RevokeDisconnectsAndRefuses), RevokeDisconnectsAndRefuses);
             Run(nameof(RemoteStartRefusalsTravelBack), RemoteStartRefusalsTravelBack);
             Run(nameof(RemoteStartGateOrder), RemoteStartGateOrder);
+            Run(nameof(EmergencyStopGoesToRemoteControlledHelper), EmergencyStopGoesToRemoteControlledHelper);
             Run(nameof(LocalHaltRefusesRemoteStartAndResume), LocalHaltRefusesRemoteStartAndResume);
             Run(nameof(ListArrivesInChunks), ListArrivesInChunks);
             Run(nameof(ObservationsSyncIdempotentAndEachSideComputesOwn), ObservationsSyncIdempotentAndEachSideComputesOwn);
@@ -515,6 +516,40 @@ internal static class Program
             Check("result records status seq", atResult <= host.StatusSeq, $"{atResult} vs {host.StatusSeq}");
             clientEp.Status = ClientStatus.Empty with { LoggedIn = true, Halt = "nothing left" };
             Check("later status has a higher seq", WaitFor(() => host.StatusSeq > atResult && host.LatestStatus is { Halt: "nothing left" }));
+        }
+    }
+
+    /// <summary>主機的全艦隊急停：另一台在跑主機交辦的（或狀態未知）就送停止；沒連著而最後狀態說在跑＝要說明送不出去。</summary>
+    private static void EmergencyStopGoesToRemoteControlledHelper()
+    {
+        Check("connected + remote run sends", SurveyShare.ShouldSendEmergencyStop(true, true, out var u1) && !u1);
+        Check("connected + no status yet sends", SurveyShare.ShouldSendEmergencyStop(true, null, out var u2) && !u2);
+        Check("connected + idle does not send", !SurveyShare.ShouldSendEmergencyStop(true, false, out var u3) && !u3);
+        Check("disconnected + was running is unreachable", !SurveyShare.ShouldSendEmergencyStop(false, true, out var u4) && u4);
+        Check("disconnected + idle is silent", !SurveyShare.ShouldSendEmergencyStop(false, false, out var u5) && !u5);
+        Check("disconnected + never heard is silent", !SurveyShare.ShouldSendEmergencyStop(false, null, out var u6) && !u6);
+
+        var (host, _, client, clientEp) = Paired();
+        using (host)
+        using (client)
+        {
+            var got = new List<RemoteCommandKind>();
+            clientEp.OnCommand = c =>
+            {
+                lock (got)
+                    got.Add(c.Kind);
+                return null;
+            };
+            clientEp.Status = ClientStatus.Empty with { LoggedIn = true, State = "running", RemoteControlled = true };
+            Check("status says remote-controlled", WaitFor(() => host.LatestStatus is { RemoteControlled: true }));
+            var send = SurveyShare.ShouldSendEmergencyStop(host.IsConnected, host.LatestStatus?.RemoteControlled, out _);
+            var id = send ? host.SendCommand(RemoteCommandKind.Stop, string.Empty, []) : -1;
+            Check("stop reaches the helper", id > 0 && WaitFor(() =>
+            {
+                lock (got)
+                    return got.Contains(RemoteCommandKind.Stop);
+            }));
+            Check("helper answered the stop", WaitFor(() => host.LastCommandResult is { Ok: true, Kind: RemoteCommandKind.Stop } r && r.Id == id));
         }
     }
 

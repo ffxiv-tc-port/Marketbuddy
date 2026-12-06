@@ -892,7 +892,7 @@ namespace Marketbuddy
 
         /// <summary>
         /// 送一則指令；回指令編號，沒連上回 -1，對端沒回報認得這個指令（舊版）回 -2、什麼都不送。
-        /// 🔴 只由主機畫面上使用者按的按鈕呼叫。
+        /// 🔴 只由主機畫面上使用者按的按鈕呼叫；唯一例外是全艦隊急停送的「停止」。
         /// </summary>
         internal int SendCommand(RemoteCommandKind kind, string listId, IReadOnlyCollection<uint> worlds)
         {

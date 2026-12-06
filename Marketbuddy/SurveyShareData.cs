@@ -360,6 +360,17 @@ namespace Marketbuddy
         }
 
         /// <summary>
+        /// 主機收到全艦隊急停時要不要送「停止」給另一台。<paramref name="remoteControlled"/>＝最後一份狀態裡的旗標，null＝還沒收到狀態。
+        /// 連著：狀態說沒在跑主機交辦的就不送（對方會回「沒有在跑」），其餘都送。
+        /// 沒連著：最後狀態說在跑＝<paramref name="unreachable"/>，呼叫端要說明送不出去。
+        /// </summary>
+        internal static bool ShouldSendEmergencyStop(bool connected, bool? remoteControlled, out bool unreachable)
+        {
+            unreachable = !connected && remoteControlled == true;
+            return connected && remoteControlled != false;
+        }
+
+        /// <summary>
         /// 遠端開始一輪之前：這台能掃的世界（站的世界＋可前往的，去掉不可掃的）是不是全都在保留時數內整份掃過這份清單。
         /// 是＝回那些世界與距今幾小時（拒絕原因用）；否則 null。「整份掃過」的判準與代掃挑下一個世界相同。
         /// 🔑 不知道就不拒：保留時數 0、可前往清單是空的、任一能掃的世界沒有整份掃過的紀錄，都回 null。

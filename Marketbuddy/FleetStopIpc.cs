@@ -96,6 +96,8 @@ namespace Marketbuddy
                 survey.RequestDisarmTour(reason);
                 return true;
             }, stopped);
+            // 這台是主機時：另一台在跑這台交辦的巡檢就送停止（只送停止；送不出去會在聊天欄說明）。
+            Step("代掃那台", () => plugin.PriceSurvey?.Link.StopHelperForEmergency(reason) == true, stopped);
             Step("批次上架", () => plugin.BatchLister is { IsRunning: true } l && Run(() => l.EmergencyStop(reason)), stopped);
             Step("賣商店", () => plugin.VendorSeller is { IsRunning: true } v && Run(() => v.EmergencyStop(reason)), stopped);
             Step("快速上架", () => plugin.QuickLister?.EmergencyStop(reason) > 0, stopped);
