@@ -349,6 +349,7 @@ namespace Marketbuddy
             http.DefaultRequestHeaders.UserAgent.ParseAdd(
                 $"Marketbuddy/{Assembly.GetExecutingAssembly().GetName().Version}");
             cts = new CancellationTokenSource();
+            hub = TcUniversalisHubClient.Create(PluginInterface, "Marketbuddy", msg => Log.Information(msg));
 
             // 一次性的「只講一次」旗標在這裡歸零，重新載入外掛就會再報告一次第一筆成功。
             Volatile.Write(ref failureLogged, 0);
@@ -381,6 +382,7 @@ namespace Marketbuddy
 
             var client = http;
             http = null;
+            hub = null;
             client?.Dispose();
             eyeballs?.Dispose();
             eyeballs = null;
@@ -917,6 +919,7 @@ namespace Marketbuddy
                 var url = "https://universalis.app/api/v2/aggregated/" + worldId + "/" +
                           string.Join(",", batch);
                 using var response = await SendWithRetryAsync(client, url, token).ConfigureAwait(false);
+                var fetchedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
                 // 404＝Universalis 不認得這個世界 id。那不是暫時的，重試沒有意義。
                 // 🔑 這是台服特有的形狀：遊戲的 World 表裡混著測試／退役世界，而 IsPublic 全是
@@ -940,18 +943,24 @@ namespace Marketbuddy
                 if (response.StatusCode == HttpStatusCode.BadRequest)
                 {
                     unresolved.UnionWith(batch);
+                    // TCToolbox 只採信單件的 400，多件的送了也不收。
+                    if (batch.Count == 1)
+                        hub?.Publish(worldId, batch.ToArray(), 400, null, fetchedAtMs);
                 }
                 else if (!response.IsSuccessStatusCode)
                 {
                     NoteFailure($"HTTP {(int)response.StatusCode}");
+                    ReportHubFailure(response.StatusCode, null);
                     Mark(worldId, batch, LastSoldState.Failed);
                     Stats.Failed();
                     return;
                 }
                 else
                 {
-                    await ParseAggregatedAsync(response, batch, unresolved, worldId, ex, medians, dc, token)
+                    var body = await ParseAggregatedAsync(response, batch, unresolved, worldId, ex, medians, dc, token)
                         .ConfigureAwait(false);
+                    if (body != null)
+                        hub?.Publish(worldId, batch.ToArray(), 200, body, fetchedAtMs);
                 }
 
                 HashSet<uint> recovered;
@@ -1008,6 +1017,7 @@ namespace Marketbuddy
                 // 🔴 token 沒被取消卻擲取消＝HttpClient 自己的逾時（.NET 以 TaskCanceledException 回報）。
                 //    那是 Universalis 太慢，要讓斷路器看得到，不能當成卸載默默吞掉。
                 NoteFailure($"timeout {RequestTimeoutSeconds}s");
+                ReportHubFailure(null, e: null, timedOut: true);
                 Mark(worldId, batch, LastSoldState.Failed);
                 Stats.Failed();
             }
@@ -1018,6 +1028,7 @@ namespace Marketbuddy
                 //    JsonException 是 Exception 的子類，所以會停在這裡：查詢迴圈不會被打死，
                 //    這一批被標成「失敗」（暫時的），下一批照常。
                 NoteFailure(e.Message);
+                ReportHubFailure(null, e);
                 Mark(worldId, batch, LastSoldState.Failed);
                 Stats.Failed();
             }
@@ -1027,21 +1038,20 @@ namespace Marketbuddy
         /// 解析 aggregated 端點的 200 回應，把結果寫進 <see cref="Cache"/>，
         /// 並把「這個端點答不出來」的道具收進 <paramref name="unresolved"/>。
         /// </summary>
-        private static async Task ParseAggregatedAsync(
+        /// <returns>原始本文（交給 TCToolbox 共用表）；本文是 JSON <c>null</c> 時回 null。</returns>
+        private static async Task<string?> ParseAggregatedAsync(
             HttpResponseMessage response, List<uint> batch, HashSet<uint> unresolved,
             uint worldId, ExclusionSnapshot ex, Dictionary<uint, RecentSales>? medians,
             Dictionary<uint, DcListings>? dc, CancellationToken token)
         {
-            await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-            var json = await JsonSerializer
-                .DeserializeAsync<AggregatedResponse>(stream, JsonOptions, token)
-                .ConfigureAwait(false);
+            var body = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+            var json = JsonSerializer.Deserialize<AggregatedResponse>(body, JsonOptions);
 
             if (json == null)
             {
                 // 合法的 JSON `null`。當成「這一批都沒答案」交給補查，而不是整批算失敗。
                 unresolved.UnionWith(batch);
-                return;
+                return null;
             }
 
             var now = DateTime.UtcNow;
@@ -1093,6 +1103,8 @@ namespace Marketbuddy
                 if (!handled.Contains(itemId))
                     unresolved.Add(itemId);
             }
+
+            return body;
         }
 
         private static void Mark(uint worldId, IEnumerable<uint> itemIds, LastSoldState state)
@@ -1176,6 +1188,22 @@ namespace Marketbuddy
                 $"[Marketbuddy] 歷史賣出價：向 Universalis 查詢失敗（{reason}）。" +
                 "這只影響「以歷史最近賣出價重掛」這個定價方式，其他功能不受影響；" +
                 "成功一次之後會再回報下一次失敗。");
+        }
+
+        private static volatile TcUniversalisHubClient? hub;
+
+        /// <summary>
+        /// 把「Universalis 不穩」交給 TCToolbox 共用（只讓其他插件的背景查詢延後；本插件的退避與斷路器不看它）。
+        /// 只回報 429、5xx／408、逾時、連線失敗；其他狀態碼與解析錯誤不算 Universalis 不穩。
+        /// </summary>
+        private static void ReportHubFailure(HttpStatusCode? status, Exception? e, bool timedOut = false)
+        {
+            var outcome = status == HttpStatusCode.TooManyRequests ? TcUniversalisHubClient.OutcomeRateLimited
+                : status is { } s && IsTransient(s) ? TcUniversalisHubClient.OutcomeTransient
+                : timedOut || e is HttpRequestException { StatusCode: null } or System.IO.IOException ? TcUniversalisHubClient.OutcomeTransient
+                : -1;
+            if (outcome >= 0)
+                hub?.Report(outcome, 0);
         }
 
         /// <summary>
