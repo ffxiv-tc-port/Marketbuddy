@@ -36,6 +36,15 @@ namespace Marketbuddy
         public bool AutoInputNewPrice = true;
         public bool AutoConfirmNewPrice = true;
         public bool HoldCtrlToPaste = true;
+
+        /// <summary>
+        /// 按住 CTRL 貼上之後要自動確認前先比市價：認不出道具、掛單快取裡沒有這件的市價、或差超過 <see cref="CtrlPasteGuardRatio"/> 倍，
+        /// 就只填價、不按確認（停在上架視窗）。<b>預設開。</b>規則在 <see cref="CtrlPasteGuard"/>。
+        /// </summary>
+        public bool CtrlPasteGuardEnabled = true;
+
+        /// <summary>貼上的價跟市價（同品質最低掛單）最多可以差幾倍，往上往下都算；夾在 <see cref="CtrlPasteGuard.MinRatio"/>..<see cref="CtrlPasteGuard.MaxRatio"/>。</summary>
+        public float CtrlPasteGuardRatio = CtrlPasteGuard.DefaultRatio;
         public bool HoldAltHistoryHandling = false;
 
         public bool AdjustMaxStackSizeInSellList = true;
@@ -823,6 +832,7 @@ namespace Marketbuddy
                     Math.Clamp(conf.BatchListBelowThresholdDays, 1, BelowThresholdRule.MaxDays);
                 conf.MarketTaxPercent = Math.Clamp(conf.MarketTaxPercent, 0, 25);
                 conf.MarketDataCacheSeconds = Math.Clamp(conf.MarketDataCacheSeconds, 0, 3600);
+                conf.CtrlPasteGuardRatio = CtrlPasteGuard.ClampRatio(conf.CtrlPasteGuardRatio);
                 conf.PriceSurveyCacheSeconds = Math.Clamp(conf.PriceSurveyCacheSeconds, 0, 3600);
                 conf.PriceSurveySkipHours = Math.Clamp(conf.PriceSurveySkipHours, 0, 168);
                 // 🔑 兩者的 0 都是「關閉」而不是「不限」，所以夾到 0 是安全方向

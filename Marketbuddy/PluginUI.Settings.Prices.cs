@@ -36,6 +36,7 @@ namespace Marketbuddy
             if (ImGui.Checkbox("Holding CTRL pastes a price from the clipboard and confirms it".Loc(),
                     ref conf.HoldCtrlToPaste))
                 conf.Save();
+            DrawCtrlPasteGuardSettings();
 
             ImGui.Spacing();
             if (ImGui.Checkbox("Open price history together with current prices list".Loc(), ref conf.AutoOpenHistory))
@@ -96,6 +97,37 @@ namespace Marketbuddy
             }
 
             if (!conf.AutoInputNewPrice) PopStyleDisabled();
+        }
+
+        /// <summary>CTRL 貼上自動確認前的市價比對（<see cref="CtrlPasteGuard"/>）；CTRL 貼上關著時整段淡化。</summary>
+        private void DrawCtrlPasteGuardSettings()
+        {
+            // 推／彈只看這兩個區域變數：中間的勾選框同一幀改得到設定欄位。
+            var pasteOn = conf.HoldCtrlToPaste;
+            if (!pasteOn) PushStyleDisabled();
+            DrawNestIndicator(1);
+            var rowX = ImGui.GetCursorPosX();
+            if (ImGui.Checkbox(DrawText.Concat("Only confirm a pasted price within".Loc(), "##mbctrlguard"),
+                    ref conf.CtrlPasteGuardEnabled))
+                conf.Save();
+
+            var guardOn = conf.CtrlPasteGuardEnabled;
+            var ratioLabel = DrawText.Concat("x of the current lowest listing".Loc(), "##mbctrlguardratio");
+            SameLineOrBelow(rowX, LabeledItemWidth(45, ratioLabel));
+            if (!guardOn) PushStyleDisabled();
+            ImGui.SetNextItemWidth(FontPx(45));
+            if (ImGui.InputFloat(ratioLabel, ref conf.CtrlPasteGuardRatio, 0f, 0f, "%.1f"))
+            {
+                conf.CtrlPasteGuardRatio = CtrlPasteGuard.ClampRatio(conf.CtrlPasteGuardRatio);
+                conf.Save();
+            }
+
+            if (!guardOn) PopStyleDisabled();
+            if (!pasteOn) PopStyleDisabled();
+            HelpMarker(
+                "A price left on the clipboard can belong to a different item. Before confirming a pasted price, it is compared with the cheapest listing of the same quality that this computer has received for the item in the last ?? minutes (your own and other sellers' listings; nothing is looked up for this). If it is more than this many times above or below that price, if there is no such listing, or if the item cannot be told from its name, the price is filled in but not confirmed: the sell window stays open and the chat says why. Default 2x: in the minutes between copying and pasting, the cheapest listing rarely halves or doubles, while a price copied from another item usually differs by more than that. Allowed range ??-??."
+                    .Loc(CtrlPasteGuard.ReferenceMaxAgeSeconds / 60, CtrlPasteGuard.MinRatio.ToString("0.0"),
+                        CtrlPasteGuard.MaxRatio.ToString("0")));
         }
 
         /// <summary>

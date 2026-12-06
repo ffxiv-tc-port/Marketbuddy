@@ -144,7 +144,7 @@ namespace Marketbuddy
                 {
                     var cbValue = ImGuiEx.GetClipboardText();
                     if (int.TryParse(cbValue, out var priceValue) && priceValue > 0)
-                        SetPrice(priceValue);
+                        SetPrice(priceValue, CtrlPasteHold(addon, priceValue));
                     else
                         ChatGui.PrintError("[Marketbuddy] Clipboard does not contain a valid price".Loc());
                 }
@@ -239,7 +239,8 @@ namespace Marketbuddy
             AddonLifecycle.UnregisterListener(AddonEvent.PostSetup, "ItemSearchResult", OnItemSearchResultSetup);
         }
 
-        private unsafe void SetPrice(int newPrice)
+        /// <param name="holdConfirm">非 null＝只填價、不關比價窗、不按確認，並把這段話印到聊天欄（CTRL 貼上的保護）。</param>
+        private unsafe void SetPrice(int newPrice, string? holdConfirm = null)
         {
             var retainerSell = Commons.GetUnitBase("RetainerSell");
             if (retainerSell == null) return;
@@ -282,6 +283,12 @@ namespace Marketbuddy
             DebugMessage($"Asking price of {newPrice} gil set and copied to clipboard.");
 
             if (!conf.AutoConfirmNewPrice) return;
+
+            if (holdConfirm != null)
+            {
+                ChatGui.PrintError("[Marketbuddy] " + holdConfirm);
+                return;
+            }
 
             // close ItemSearchResult
             // Component::GUI::AtkComponentWindow.ReceiveEvent this=0x1AC801863B0 evt=EventType.CHANGE               a3=2   a4=0x1AC66640090 (src=0x1AC801863B0; tgt=0x1AC98B47EA0) a5=0x4AAAEFE388
@@ -660,6 +667,73 @@ namespace Marketbuddy
             ChatGui.PrintError(
                 "[Marketbuddy] Could not read the unit price of that row, so no price was filled in and nothing was confirmed. Type the price in yourself."
                     .Loc());
+        }
+
+        /// <summary>
+        /// CTRL 貼上的價要不要擋下自動確認；null＝照常確認。市價只讀被動收下的掛單快取，不送任何查詢。
+        /// 只在自動確認開著時才算（第一次要建道具名索引）。
+        /// </summary>
+        private unsafe string? CtrlPasteHold(IntPtr addon, int pasted)
+        {
+            if (!conf.AutoConfirmNewPrice || !conf.CtrlPasteGuardEnabled)
+                return null;
+
+            var nameNode = ((AddonRetainerSell*)addon)->ItemName;
+            var shown = nameNode != null ? Commons.Utf8StringToString(nameNode->NodeText) : string.Empty;
+            var hq = shown.Contains((char)SeIconChar.HighQuality);
+            var itemId = ItemNames().Resolve(shown);
+            long reference = -1;
+            if (itemId != 0 && MarketDataCache.TryPeek(itemId, CtrlPasteGuard.ReferenceMaxAgeSeconds, out var listings, out _))
+                reference = CtrlPasteGuard.LowestForQuality(listings, hq);
+            var ratio = CtrlPasteGuard.ClampRatio(conf.CtrlPasteGuardRatio);
+            var verdict = CtrlPasteGuard.Judge(itemId, reference, pasted, ratio);
+            if (verdict == CtrlPasteGuard.Verdict.Confirm)
+                return null;
+
+            Log.Information(
+                $"[Marketbuddy] CTRL 貼上不自動確認：{verdict} item={itemId} hq={hq} pasted={pasted} reference={reference} ratio={ratio:0.##}");
+            var pastedText = pasted.ToString("N0");
+            return verdict switch
+            {
+                CtrlPasteGuard.Verdict.UnknownItem =>
+                    "Pasted ?? gil but did not confirm: could not tell which item this is, so it cannot be checked against the market. Check the price and press Confirm yourself."
+                        .Loc(pastedText),
+                CtrlPasteGuard.Verdict.NoMarketPrice =>
+                    "Pasted ?? gil but did not confirm: no current market price for this item (open Compare Prices for it first). Check the price and press Confirm yourself."
+                        .Loc(pastedText),
+                _ =>
+                    "Pasted ?? gil but did not confirm: it is more than ??x away from the current lowest listing of ?? gil. Check the price and press Confirm yourself."
+                        .Loc(pastedText, ratio.ToString("0.##"), reference.ToString("N0")),
+            };
+        }
+
+        private static CtrlPasteGuard.NameIndex? itemNames;
+
+        /// <summary>可在市場買賣的道具名→id。第一次用到才建，只在 framework 執行緒上建；建失敗就是空的（＝全部認不出、不自動確認）。</summary>
+        private static CtrlPasteGuard.NameIndex ItemNames()
+        {
+            if (itemNames != null)
+                return itemNames;
+
+            var index = new CtrlPasteGuard.NameIndex();
+            var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                foreach (var row in DataManager.GetExcelSheet<Lumina.Excel.Sheets.Item>())
+                {
+                    if (row.ItemSearchCategory.RowId == 0)
+                        continue;
+                    index.Add(row.RowId, row.Name.ExtractText(), row.Singular.ExtractText());
+                }
+            }
+            catch (Exception e)
+            {
+                Log.Information(e, "[Marketbuddy] CTRL 貼上保護：建立道具名稱索引時發生例外，索引可能不完整（認不出的道具不會自動確認）。");
+            }
+
+            Log.Information($"[Marketbuddy] CTRL 貼上保護：道具名稱索引建好了（{index.Count} 個名字，{stopwatch.ElapsedMilliseconds} ms）。");
+            itemNames = index;
+            return index;
         }
 
         private void DebugMessage(string msg)
