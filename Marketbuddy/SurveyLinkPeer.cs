@@ -507,15 +507,15 @@ namespace Marketbuddy
             }
         }
 
-        /// <summary>開始 listen。埠被占用等錯誤照常擲（呼叫端轉成畫面上的狀態）。</summary>
-        internal void Start(int port)
+        /// <summary>開始 listen。<paramref name="bind"/> null＝所有網卡（原行為）。埠被占用、位址不在這台等錯誤照常擲（呼叫端轉成畫面上的狀態）。</summary>
+        internal void Start(int port, IPAddress? bind = null)
         {
-            var l = new TcpListener(IPAddress.Any, port);
+            var l = new TcpListener(bind ?? IPAddress.Any, port);
             l.Start(4);
             listener = l;
             Port = ((IPEndPoint)l.LocalEndpoint).Port;
             Track(AcceptLoop(l));
-            endpoint.Log($"開始 listen，埠 {Port}。");
+            endpoint.Log(bind == null ? $"開始 listen，埠 {Port}。" : $"開始 listen，埠 {Port}，只在 {bind}。");
         }
 
         private void Track(Task task)

@@ -44,6 +44,8 @@ internal static class Program
             Run(nameof(RemoteStartRefusalsTravelBack), RemoteStartRefusalsTravelBack);
             Run(nameof(RemoteStartGateOrder), RemoteStartGateOrder);
             Run(nameof(EmergencyStopGoesToRemoteControlledHelper), EmergencyStopGoesToRemoteControlledHelper);
+            Run(nameof(KeyStoreSealsMigratesAndRefusesWrongKey), KeyStoreSealsMigratesAndRefusesWrongKey);
+            Run(nameof(HostBindsToOneAddressOrRefuses), HostBindsToOneAddressOrRefuses);
             Run(nameof(LocalHaltRefusesRemoteStartAndResume), LocalHaltRefusesRemoteStartAndResume);
             Run(nameof(ListArrivesInChunks), ListArrivesInChunks);
             Run(nameof(ObservationsSyncIdempotentAndEachSideComputesOwn), ObservationsSyncIdempotentAndEachSideComputesOwn);
@@ -517,6 +519,78 @@ internal static class Program
             clientEp.Status = ClientStatus.Empty with { LoggedIn = true, Halt = "nothing left" };
             Check("later status has a higher seq", WaitFor(() => host.StatusSeq > atResult && host.LatestStatus is { Halt: "nothing left" }));
         }
+    }
+
+    /// <summary>配對金鑰另存：DPAPI 封裝來回、設定檔明文搬進加密檔、代號不符／檔不見＝當沒配對、寫不進去＝照舊用明文。</summary>
+    private static void KeyStoreSealsMigratesAndRefusesWrongKey()
+    {
+        var key = new byte[LinkCrypto.KeyBytes];
+        for (var i = 0; i < key.Length; i++)
+            key[i] = (byte)(i * 7 + 1);
+        var sealedBytes = SurveyLinkKeyStore.Seal("abc123", key);
+        Check("sealed bytes do not contain the key", IndexOf(sealedBytes, key) < 0);
+        Check("open round-trips", SurveyLinkKeyStore.Open(sealedBytes) is { } o && o.KeyId == "abc123" && o.Key.AsSpan().SequenceEqual(key));
+        var tampered = (byte[])sealedBytes.Clone();
+        tampered[^1] ^= 0x55;
+        Check("tampered blob is refused", SurveyLinkKeyStore.Open(tampered) == null);
+        Check("garbage is refused", SurveyLinkKeyStore.Open([1, 2, 3]) == null);
+
+        var dir = NewDir();
+        var path = Path.Combine(dir, SurveyLinkKeyStore.HostFileName);
+        var plain = Convert.ToBase64String(key);
+        Check("no key id = not paired", SurveyLinkKeyStore.Load(path, string.Empty, plain, out var o0, out _) == null && o0 == KeyLoadOutcome.NotPaired);
+        var migrated = SurveyLinkKeyStore.Load(path, "abc123", plain, out var o1, out _);
+        Check("plain value is migrated", o1 == KeyLoadOutcome.Migrated && migrated is { } m && m.Key.AsSpan().SequenceEqual(key) && File.Exists(path));
+        Check("file has no plain key", IndexOf(File.ReadAllBytes(path), key) < 0 && !File.ReadAllText(path).Contains(plain, StringComparison.Ordinal));
+        var fromFile = SurveyLinkKeyStore.Load(path, "abc123", string.Empty, out var o2, out _);
+        Check("next load reads the file", o2 == KeyLoadOutcome.FromFile && fromFile is { } f && f.Key.AsSpan().SequenceEqual(key));
+        Check("other key id = lost", SurveyLinkKeyStore.Load(path, "zzz999", string.Empty, out var o3, out var e3) == null
+                                     && o3 == KeyLoadOutcome.Lost && e3 == "key-id-mismatch");
+        SurveyLinkKeyStore.Delete(path);
+        Check("deleted file = lost", SurveyLinkKeyStore.Load(path, "abc123", string.Empty, out var o4, out var e4) == null
+                                     && o4 == KeyLoadOutcome.Lost && e4 == "missing" && !File.Exists(path));
+        var badPath = Path.Combine(dir, "no-such-dir", SurveyLinkKeyStore.HostFileName);
+        var kept = SurveyLinkKeyStore.Load(badPath, "abc123", plain, out var o5, out var e5);
+        Check("write failure keeps the plain key", o5 == KeyLoadOutcome.MigrationFailed && e5.Length > 0
+                                                   && kept is { } k && k.Key.AsSpan().SequenceEqual(key));
+        Check("undecodable plain value = lost, not migrated", SurveyLinkKeyStore.Load(path, "abc123", "not-base64!", out var o6, out _) == null
+                                                              && o6 == KeyLoadOutcome.Lost && !File.Exists(path));
+    }
+
+    private static int IndexOf(byte[] haystack, byte[] needle) => haystack.AsSpan().IndexOf(needle);
+
+    /// <summary>「只綁指定網卡」：空＝所有網卡；私有 IPv4 才收；位址不在這台＝listen 失敗（不退回所有網卡）。</summary>
+    private static void HostBindsToOneAddressOrRefuses()
+    {
+        Check("empty = all adapters", SurveyShare.TryParseBindAddress("", out var b0) && b0 == null);
+        Check("private address accepted", SurveyShare.TryParseBindAddress(" 192.168.1.20 ", out var b1) && b1?.ToString() == "192.168.1.20");
+        Check("public address refused", !SurveyShare.TryParseBindAddress("8.8.8.8", out _));
+        Check("garbage refused", !SurveyShare.TryParseBindAddress("my-pc", out _));
+
+        var hostEp = new FakeEndpoint(NewDir());
+        var clientEp = new FakeEndpoint(NewDir());
+        using var host = new SurveyLinkHost(hostEp);
+        host.Start(0, IPAddress.Loopback);
+        using var client = new SurveyLinkClient(clientEp, new IPEndPoint(IPAddress.Loopback, host.Port));
+        client.Start();
+        client.RequestPairing();
+        Check("bound host still pairs", WaitFor(() => host.PendingPairing != null));
+        host.ResolvePairing(true);
+        Check("bound host connects", WaitFor(() => client.IsConnected && host.IsConnected));
+        Check("bound host logs the address", hostEp.Logged("只在 127.0.0.1"));
+
+        using var away = new SurveyLinkHost(new FakeEndpoint(NewDir()));
+        var refused = false;
+        try
+        {
+            away.Start(0, IPAddress.Parse("10.255.255.254"));
+        }
+        catch (SocketException e)
+        {
+            refused = e.SocketErrorCode == SocketError.AddressNotAvailable;
+        }
+
+        Check("address not on this computer refuses to listen", refused);
     }
 
     /// <summary>主機的全艦隊急停：另一台在跑主機交辦的（或狀態未知）就送停止；沒連著而最後狀態說在跑＝要說明送不出去。</summary>

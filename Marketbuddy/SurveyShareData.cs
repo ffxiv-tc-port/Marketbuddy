@@ -360,6 +360,22 @@ namespace Marketbuddy
         }
 
         /// <summary>
+        /// 「只綁指定網卡」的設定值：空字串＝所有網卡（<paramref name="bind"/> null，原行為）；
+        /// 否則要是私有 IPv4，不是就回 false（呼叫端不開主機，不退回所有網卡）。
+        /// </summary>
+        internal static bool TryParseBindAddress(string? value, out IPAddress? bind)
+        {
+            bind = null;
+            if (string.IsNullOrWhiteSpace(value))
+                return true;
+            if (!IPAddress.TryParse(value.Trim(), out var address) || address.AddressFamily != AddressFamily.InterNetwork
+                || !IsPrivateAddress(address))
+                return false;
+            bind = address;
+            return true;
+        }
+
+        /// <summary>
         /// 主機收到全艦隊急停時要不要送「停止」給另一台。<paramref name="remoteControlled"/>＝最後一份狀態裡的旗標，null＝還沒收到狀態。
         /// 連著：狀態說沒在跑主機交辦的就不送（對方會回「沒有在跑」），其餘都送。
         /// 沒連著：最後狀態說在跑＝<paramref name="unreachable"/>，呼叫端要說明送不出去。

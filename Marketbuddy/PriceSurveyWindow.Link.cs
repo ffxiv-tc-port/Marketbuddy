@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Colors;
@@ -46,6 +48,42 @@ namespace Marketbuddy
                 GreyWrapped(link.MergeStatus);
         }
 
+        /// <summary>「只綁指定網卡」：所有網卡（預設、原行為）或這台的某一個區網位址。主機開著時跟埠一樣不能改。</summary>
+        private void DrawLinkBindPicker(SurveyLink link)
+        {
+            link.RefreshLocalAddresses();
+            var current = conf.SurveyLinkHostBindAddress;
+            var all = "All network adapters".Loc();
+            var known = link.LocalAddresses;
+            var preview = current.Length == 0
+                ? all
+                : known.Contains(current) ? current : DrawText.Loc("?? (not on this computer now)", current);
+            ImGui.SetNextItemWidth(Px(220));
+            if (ImGui.BeginCombo("Listen on".Loc() + "##mblinkbind", preview))
+            {
+                if (ImGui.Selectable(all, current.Length == 0))
+                {
+                    conf.SurveyLinkHostBindAddress = string.Empty;
+                    conf.Save();
+                }
+
+                foreach (var address in known)
+                {
+                    if (ImGui.Selectable(address, address == current))
+                    {
+                        conf.SurveyLinkHostBindAddress = address;
+                        conf.Save();
+                    }
+                }
+
+                ImGui.EndCombo();
+            }
+
+            TooltipInDisabled(
+                "All network adapters (default) is how it has always worked. Picking one of this computer's home-network addresses makes the host wait for the other computer only on that address, so another network this computer is on (a second adapter, a VPN) cannot reach it. If that address goes away (adapter off, the router hands out a new one), the link does not open and says so here - it never falls back to all adapters on its own. Change it while the link is off."
+                    .Loc());
+        }
+
         private void DrawLinkHost(SurveyLink link)
         {
             using (Disabled(conf.SurveyLinkClientEnabled))
@@ -71,6 +109,8 @@ namespace Marketbuddy
                     conf.SurveyLinkPort = port;
                     conf.Save();
                 }
+
+                DrawLinkBindPicker(link);
             }
 
             if (!conf.SurveyLinkHostEnabled)
@@ -86,7 +126,7 @@ namespace Marketbuddy
                 return;
             }
 
-            var addresses = link.LocalAddresses;
+            IReadOnlyList<string> addresses = conf.SurveyLinkHostBindAddress.Length > 0 ? [conf.SurveyLinkHostBindAddress] : link.LocalAddresses;
             ImGui.TextWrapped(addresses.Count > 0
                 ? DrawText.Loc("Enter this on the other computer: ??", string.Join("  /  ", addresses) + ":" + host.Port)
                 : DrawText.Loc("Listening on port ??. (This computer's network address could not be read - look it up in Windows.)", host.Port));

@@ -52,6 +52,10 @@ namespace Marketbuddy
         private SurveyLinkClient? client;
         // 上一次照哪一組設定開的（每幀比對，不組字串）。
         private int hostPortInUse = -1;
+        private string hostBindInUse = string.Empty;
+        private bool keysLoaded;
+        private KeyLoadOutcome hostKeyAnnounced;
+        private KeyLoadOutcome clientKeyAnnounced;
         private bool clientOn;
         private string clientAddressInUse = string.Empty;
         private int clientPortInUse = -1;
@@ -137,6 +141,12 @@ namespace Marketbuddy
         {
             if (Volatile.Read(ref disposed) != 0)
                 return;
+
+            if (!keysLoaded)
+            {
+                keysLoaded = true;
+                LoadKeys(conf);
+            }
 
             ReconcileRoles();
             while (frameworkQueue.TryDequeue(out var action))
@@ -224,9 +234,11 @@ namespace Marketbuddy
         {
             var c = conf;
             var wantHostPort = c.SurveyLinkHostEnabled ? c.SurveyLinkPort : -1;
-            if (wantHostPort != hostPortInUse)
+            if (wantHostPort != hostPortInUse
+                || (wantHostPort > 0 && !string.Equals(c.SurveyLinkHostBindAddress, hostBindInUse, StringComparison.Ordinal)))
             {
                 hostPortInUse = wantHostPort;
+                hostBindInUse = c.SurveyLinkHostBindAddress;
                 host?.Dispose();
                 host = null;
                 HostStartError = string.Empty;
@@ -257,22 +269,86 @@ namespace Marketbuddy
             knownItem ??= PriceSurveyItemSourceHelpers.KnownItem();
             knownWorld ??= PriceSurveyItemSourceHelpers.KnownWorld();
             _ = observations.BeginLoad();
+            LoadKeys(c);
+        }
+
+        private static string KeyPath(bool asHost)
+            => System.IO.Path.Combine(PluginInterface.ConfigDirectory.FullName,
+                asHost ? SurveyLinkKeyStore.HostFileName : SurveyLinkKeyStore.ClientFileName);
+
+        /// <summary>
+        /// 兩個角色的配對金鑰從加密檔讀進記憶體；設定檔裡還有明文就搬過去，搬成功才把那一欄清掉。
+        /// 搬不過去照舊用明文、讀不到就當沒配對，兩種都在聊天欄說一次。只在 framework 執行緒呼叫（小檔＋DPAPI，只在開連線時跑）。
+        /// </summary>
+        private void LoadKeys(Configuration c)
+        {
+            var asHost = SurveyLinkKeyStore.Load(KeyPath(true), c.SurveyLinkHostKeyId, c.SurveyLinkHostKey, out var hostOutcome, out var hostError);
+            var asClient = SurveyLinkKeyStore.Load(KeyPath(false), c.SurveyLinkClientKeyId, c.SurveyLinkClientKey, out var clientOutcome, out var clientError);
             lock (gate)
             {
-                hostKey = DecodeKey(c.SurveyLinkHostKeyId, c.SurveyLinkHostKey);
-                clientKey = DecodeKey(c.SurveyLinkClientKeyId, c.SurveyLinkClientKey);
+                hostKey = asHost;
+                clientKey = asClient;
+            }
+
+            var save = false;
+            if (hostOutcome == KeyLoadOutcome.Migrated)
+            {
+                c.SurveyLinkHostKey = string.Empty;
+                save = true;
+            }
+
+            if (clientOutcome == KeyLoadOutcome.Migrated)
+            {
+                c.SurveyLinkClientKey = string.Empty;
+                save = true;
+            }
+
+            if (save)
+                c.Save();
+            hostKeyAnnounced = AnnounceKeyLoad("host", hostOutcome, hostError, hostKeyAnnounced);
+            clientKeyAnnounced = AnnounceKeyLoad("client", clientOutcome, clientError, clientKeyAnnounced);
+        }
+
+        private static KeyLoadOutcome AnnounceKeyLoad(string role, KeyLoadOutcome outcome, string error, KeyLoadOutcome announced)
+        {
+            switch (outcome)
+            {
+                case KeyLoadOutcome.Migrated:
+                    Log.Information($"{LogTag} 配對金鑰（{role}）已從設定檔搬進加密檔，設定檔裡的那一欄已清掉。");
+                    return announced;
+                case KeyLoadOutcome.MigrationFailed when announced != outcome:
+                    Log.Information($"{LogTag} 配對金鑰（{role}）寫不進加密檔（{error}），照舊留在設定檔裡。");
+                    ChatGui.PrintError("[Marketbuddy] " +
+                                       "The two-computer link key could not be moved into its encrypted file (??), so it stays in the settings file as before. The link still works; the move is tried again next time."
+                                           .Loc(error));
+                    return outcome;
+                case KeyLoadOutcome.Lost when announced != outcome:
+                    Log.Information($"{LogTag} 配對金鑰（{role}）讀不到（{error}），當成沒有配對。");
+                    ChatGui.PrintError("[Marketbuddy] " +
+                                       "The two-computer link key could not be read (??) - for example after changing Windows user or copying the settings to another computer. Pair the two computers again."
+                                           .Loc(error));
+                    return outcome;
+                default:
+                    return announced;
             }
         }
 
         private void StartHost(Configuration c)
         {
             EnsureCommon(c);
+            if (!SurveyShare.TryParseBindAddress(c.SurveyLinkHostBindAddress, out var bind))
+            {
+                HostStartError = "The chosen network address is not a private IPv4 address of this home network.".Loc();
+                Log.Information($"{LogTag} 只綁指定網卡的位址不是私有 IPv4，主機沒有開。");
+                return;
+            }
+
             var h = new SurveyLinkHost(this);
             // 先掛上再 listen：第一條連線可能在 Start 回來之前就進來，那時端點要已經知道自己是主機。
             host = h;
             try
             {
-                h.Start(c.SurveyLinkPort);
+                h.Start(c.SurveyLinkPort, bind);
                 Task.Run(() =>
                 {
                     try
@@ -289,9 +365,13 @@ namespace Marketbuddy
             {
                 host = null;
                 h.Dispose();
-                HostStartError = e is SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse }
-                    ? "That port is already in use by another program.".Loc()
-                    : e.GetType().Name;
+                HostStartError = e switch
+                {
+                    SocketException { SocketErrorCode: SocketError.AddressAlreadyInUse } => "That port is already in use by another program.".Loc(),
+                    SocketException { SocketErrorCode: SocketError.AddressNotAvailable } =>
+                        "The chosen network address is not on this computer right now (adapter off or address changed). Pick another one, or All network adapters.".Loc(),
+                    _ => e.GetType().Name,
+                };
                 Log.Information($"{LogTag} 無法 listen 埠 {c.SurveyLinkPort}：{e.GetType().Name}。");
             }
         }
@@ -304,6 +384,33 @@ namespace Marketbuddy
                 return;
             client = new SurveyLinkClient(this, endpoint);
             client.Start();
+        }
+
+        private int addressRefreshRunning;
+        private DateTime nextAddressRefresh = DateTime.MinValue;
+
+        /// <summary>設定畫面要列這台的區網位址時呼叫（framework 執行緒）：最多每 10 秒在執行緒池上重查一次。</summary>
+        internal void RefreshLocalAddresses()
+        {
+            var now = DateTime.UtcNow;
+            if (now < nextAddressRefresh || Interlocked.CompareExchange(ref addressRefreshRunning, 1, 0) != 0)
+                return;
+            nextAddressRefresh = now.AddSeconds(10);
+            Task.Run(() =>
+            {
+                try
+                {
+                    LocalAddresses = FindLocalAddresses();
+                }
+                catch
+                {
+                    LocalAddresses = [];
+                }
+                finally
+                {
+                    Volatile.Write(ref addressRefreshRunning, 0);
+                }
+            });
         }
 
         /// <summary>這台的區網 IPv4（只列私有位址），給使用者抄到另一台。執行緒池上呼叫。</summary>
@@ -324,21 +431,6 @@ namespace Marketbuddy
             }
 
             return result;
-        }
-
-        private static (string, byte[])? DecodeKey(string keyId, string key)
-        {
-            if (!SurveyShare.IsSafeId(keyId) || string.IsNullOrEmpty(key))
-                return null;
-            try
-            {
-                var bytes = Convert.FromBase64String(key);
-                return bytes.Length == LinkCrypto.KeyBytes ? (keyId, bytes) : null;
-            }
-            catch (FormatException)
-            {
-                return null;
-            }
         }
 
         /// <summary>收到的世界進度（主機那側）：等世界進度檔讀完再併，較舊的不蓋較新的。</summary>
@@ -639,6 +731,7 @@ namespace Marketbuddy
             c.SurveyLinkClientKeyId = string.Empty;
             c.SurveyLinkClientKey = string.Empty;
             c.Save();
+            SurveyLinkKeyStore.Delete(KeyPath(false));
             Log.Information($"{LogTag} 這台忘記了和主機的配對。");
         }
 
@@ -672,24 +765,42 @@ namespace Marketbuddy
                     clientKey = (keyId, copy);
             }
 
-            var encoded = Convert.ToBase64String(copy);
+            // 加密檔在呼叫端的執行緒（網路那側）寫；寫不進去就退回舊做法（明文放設定檔）並在聊天欄說明。
+            var storeError = string.Empty;
+            try
+            {
+                SurveyLinkKeyStore.Write(KeyPath(asHost), keyId, copy);
+            }
+            catch (Exception e)
+            {
+                storeError = e.GetType().Name;
+            }
+
+            var plainFallback = storeError.Length > 0 ? Convert.ToBase64String(copy) : string.Empty;
             frameworkQueue.Enqueue(() =>
             {
                 var c = conf;
                 if (asHost)
                 {
                     c.SurveyLinkHostKeyId = keyId;
-                    c.SurveyLinkHostKey = encoded;
+                    c.SurveyLinkHostKey = plainFallback;
                 }
                 else
                 {
                     c.SurveyLinkClientKeyId = keyId;
-                    c.SurveyLinkClientKey = encoded;
+                    c.SurveyLinkClientKey = plainFallback;
                     // 金鑰代號是連線端設定鍵的一部分；先記下新值，免得下一幀把剛配對好的連線拆掉重來。
                     clientKeyIdInUse = keyId;
                 }
 
                 c.Save();
+                if (storeError.Length > 0)
+                {
+                    Log.Information($"{LogTag} 新的配對金鑰寫不進加密檔（{storeError}），改存在設定檔裡。");
+                    ChatGui.PrintError("[Marketbuddy] " +
+                                       "The new two-computer link key could not be saved to its encrypted file (??), so it was saved in the settings file instead. The link works as usual."
+                                           .Loc(storeError));
+                }
             });
         }
 
@@ -706,6 +817,7 @@ namespace Marketbuddy
                 c.SurveyLinkHostKeyId = string.Empty;
                 c.SurveyLinkHostKey = string.Empty;
                 c.Save();
+                SurveyLinkKeyStore.Delete(KeyPath(true));
             });
         }
 

@@ -458,10 +458,17 @@ namespace Marketbuddy
 
         public int SurveyLinkPort = DEFAULT_SURVEY_LINK_PORT;
 
-        /// <summary>主機那側：配對過的那一台的金鑰代號與金鑰（Base64）。空字串＝沒有配對。</summary>
+        /// <summary>主機那側：配對過的那一台的金鑰代號。空字串＝沒有配對。</summary>
         public string SurveyLinkHostKeyId = string.Empty;
 
+        /// <summary>
+        /// 舊版明文金鑰（Base64）。🔴 平常是空的：金鑰在 <see cref="SurveyLinkKeyStore"/> 的加密檔裡；
+        /// 只有搬遷或寫加密檔失敗時才留在這裡（下次載入再搬）。欄位名不改：舊設定檔靠它搬遷。
+        /// </summary>
         public string SurveyLinkHostKey = string.Empty;
+
+        /// <summary>主機只在這個區網位址上等連線（私有 IPv4）。空字串＝所有網卡（原行為，預設）。位址不在這台時主機不開，不退回所有網卡。</summary>
+        public string SurveyLinkHostBindAddress = string.Empty;
 
         /// <summary>這台連到主機（代掃的那一台）。關著時完全不連線。</summary>
         public bool SurveyLinkClientEnabled = false;
@@ -471,6 +478,7 @@ namespace Marketbuddy
 
         public string SurveyLinkClientKeyId = string.Empty;
 
+        /// <summary>同 <see cref="SurveyLinkHostKey"/>（連線端那一份）。</summary>
         public string SurveyLinkClientKey = string.Empty;
 
         /// <summary>
@@ -857,6 +865,7 @@ namespace Marketbuddy
                 conf.SurveyLinkHostKeyId ??= string.Empty;
                 conf.SurveyLinkHostKey ??= string.Empty;
                 conf.SurveyLinkHostAddress ??= string.Empty;
+                conf.SurveyLinkHostBindAddress ??= string.Empty;
                 conf.SurveyLinkClientKeyId ??= string.Empty;
                 conf.SurveyLinkClientKey ??= string.Empty;
                 if (conf.SurveyLinkPort is < 1024 or > 65535)

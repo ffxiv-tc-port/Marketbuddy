@@ -27,5 +27,6 @@
         <Compile Include="$(PlanSource)" Link="FullMarketPlan.cs" />
         <Compile Include="$(DigestSource)" Link="SurveyLinkDigest.cs" />
         <Compile Include="../../Marketbuddy/SurveyRoundProgress.cs" Link="SurveyRoundProgress.cs" />
+        <Compile Include="../../Marketbuddy/SurveyLinkKeyStore.cs" Link="SurveyLinkKeyStore.cs" />
     </ItemGroup>
 </Project>
