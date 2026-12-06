@@ -821,6 +821,33 @@ namespace Marketbuddy
             });
         }
 
+        private readonly string versionMismatchWhy = "different version - update both".Loc();
+
+        string ISurveyLinkHostEndpoint.VersionMismatchWhy => versionMismatchWhy;
+
+        /// <summary>主機這邊中止的最近一次配對（畫面用；null＝沒有）。</summary>
+        internal (string Text, DateTime AtUtc)? LastPairRefusal { get; private set; }
+
+        private DateTime lastPairRefusalChatUtc = DateTime.MinValue;
+
+        void ISurveyLinkHostEndpoint.PairingRefused(string address, string code)
+        {
+            frameworkQueue.Enqueue(() =>
+            {
+                var text = code == "version"
+                    ? "?? tried to pair with a different Marketbuddy version: update Marketbuddy on both computers to the same version, then pair again."
+                        .Loc(address)
+                    : "Pairing with ?? was stopped: what it revealed did not match what it committed to first (someone may be in between). Try pairing again."
+                        .Loc(address);
+                var now = DateTime.UtcNow;
+                LastPairRefusal = (text, now);
+                if (now - lastPairRefusalChatUtc < TimeSpan.FromSeconds(30))
+                    return;
+                lastPairRefusalChatUtc = now;
+                ChatGui.PrintError("[Marketbuddy] " + text);
+            });
+        }
+
         OutgoingBatch? ISurveyLinkEndpoint.TakeOutgoing(int max)
         {
             if (!observations.IsLoaded)

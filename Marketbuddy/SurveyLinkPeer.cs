@@ -41,6 +41,12 @@ namespace Marketbuddy
     internal interface ISurveyLinkHostEndpoint : ISurveyLinkEndpoint
     {
         void ClearPairedKey();
+
+        /// <summary>配對被這台中止（<paramref name="code"/>：<c>version</c>＝另一台配對協定版本不同、<c>commit-mismatch</c>＝承諾不符）。任何執行緒。</summary>
+        void PairingRefused(string address, string code);
+
+        /// <summary>拒絕另一台版本不同的配對時送回去的原因（舊版那台照原樣顯示；最多 <see cref="LinkVersions.MaxRejectWhy"/> 字）。</summary>
+        string VersionMismatchWhy { get; }
     }
 
     internal interface ISurveyLinkClientEndpoint : ISurveyLinkEndpoint
@@ -573,15 +579,25 @@ namespace Marketbuddy
                 var stream = socket.GetStream();
                 var first = LinkMessage.Parse(await LinkFrames.ReadAsync(stream, LinkFrames.MaxPreAuthFrame,
                     SurveyLinkTiming.HandshakeTimeout, cts.Token).ConfigureAwait(false));
-                if (first.I32("v") != 1)
+                if (first.Type == "pair")
                 {
-                    await Reject(stream, "version").ConfigureAwait(false);
+                    var theirs = first.I32("v");
+                    if (theirs != LinkVersions.Pairing)
+                    {
+                        endpoint.Log($"拒絕 {address} 的配對：對方的配對協定版本 {theirs}，這台是 {LinkVersions.Pairing}（兩台都要更新到同一版）。");
+                        endpoint.PairingRefused(address, "version");
+                        var why = endpoint.VersionMismatchWhy;
+                        await Reject(stream, why.Length is > 0 and <= LinkVersions.MaxRejectWhy ? why : "version").ConfigureAwait(false);
+                        return;
+                    }
+
+                    await HandlePairing(stream, first, address).ConfigureAwait(false);
                     return;
                 }
 
-                if (first.Type == "pair")
+                if (first.I32("v") != LinkVersions.Hello)
                 {
-                    await HandlePairing(stream, first, address).ConfigureAwait(false);
+                    await Reject(stream, "version").ConfigureAwait(false);
                     return;
                 }
 
@@ -678,10 +694,13 @@ namespace Marketbuddy
             }
         }
 
+        /// <summary>
+        /// 配對（版本 2）：連線端的承諾 → 主機的公開金鑰與亂數 → 連線端揭露 → 主機驗承諾 → 兩邊顯示 6 位數等使用者按允許。
+        /// 承諾不符＝中止並提示，不顯示代碼。
+        /// </summary>
         private async Task HandlePairing(System.IO.Stream stream, LinkMessage first, string address)
         {
-            var clientPublic = first.Bytes("pub", 32, 256);
-            var clientNonce = first.Bytes("cn", LinkCrypto.NonceBytes, LinkCrypto.NonceBytes);
+            var commitment = first.Bytes("c", 32, 32);
             TaskCompletionSource<bool>? decision = null;
             lock (gate)
             {
@@ -700,6 +719,26 @@ namespace Marketbuddy
             {
                 var hostPublic = ecdh.ExportSubjectPublicKeyInfo();
                 var hostNonce = LinkCrypto.Random(LinkCrypto.NonceBytes);
+                await SendPlain(stream, LinkJson.Build("pair-host", w =>
+                {
+                    w.WriteBase64String("pub", hostPublic);
+                    w.WriteBase64String("hn", hostNonce);
+                })).ConfigureAwait(false);
+
+                var reveal = LinkMessage.Parse(await LinkFrames.ReadAsync(stream, LinkFrames.MaxPreAuthFrame,
+                    SurveyLinkTiming.HandshakeTimeout, cts.Token).ConfigureAwait(false));
+                if (reveal.Type != "pair-reveal")
+                    throw new LinkProtocolException("no-reveal");
+                var clientPublic = reveal.Bytes("pub", 32, 256);
+                var clientNonce = reveal.Bytes("cn", LinkCrypto.NonceBytes, LinkCrypto.NonceBytes);
+                if (!LinkCrypto.Equal(LinkCrypto.PairCommitment(clientPublic, clientNonce), commitment))
+                {
+                    endpoint.Log($"配對中止：{address} 揭露的公開金鑰與亂數跟它先送的承諾不符（可能有人在中間）。");
+                    endpoint.PairingRefused(address, "commit-mismatch");
+                    await Reject(stream, "commit-mismatch").ConfigureAwait(false);
+                    return;
+                }
+
                 byte[] key;
                 try
                 {
@@ -716,11 +755,7 @@ namespace Marketbuddy
                     pending = new PairingRequest(address, code, DateTime.UtcNow + SurveyLinkTiming.PairingWait);
                 }
 
-                await SendPlain(stream, LinkJson.Build("pair-wait", w =>
-                {
-                    w.WriteBase64String("pub", hostPublic);
-                    w.WriteBase64String("hn", hostNonce);
-                })).ConfigureAwait(false);
+                await SendPlain(stream, LinkJson.Build("pair-wait")).ConfigureAwait(false);
                 endpoint.Log($"{address} 要求配對，代碼 {code}，等主機上按允許或拒絕。");
 
                 bool allowed;
@@ -1142,7 +1177,7 @@ namespace Marketbuddy
                 var clientNonce = LinkCrypto.Random(LinkCrypto.NonceBytes);
                 await LinkFrames.WriteAsync(stream, LinkJson.Build("hello", w =>
                 {
-                    w.WriteNumber("v", 1);
+                    w.WriteNumber("v", LinkVersions.Hello);
                     w.WriteString("keyId", key.KeyId);
                     w.WriteBase64String("cn", clientNonce);
                 }), cts.Token).ConfigureAwait(false);
@@ -1243,6 +1278,9 @@ namespace Marketbuddy
             }
         }
 
+        private static string RejectDetail(LinkMessage m)
+            => m.Type == "reject" ? SurveyShare.CleanText(m.Str("why", LinkVersions.MaxRejectWhy)) : m.Type;
+
         private async Task<bool> PairOnce()
         {
             SetState(ClientLinkState.Connecting, "pairing");
@@ -1259,9 +1297,25 @@ namespace Marketbuddy
                 var stream = socket.GetStream();
                 var clientPublic = ecdh.ExportSubjectPublicKeyInfo();
                 var clientNonce = LinkCrypto.Random(LinkCrypto.NonceBytes);
+                // 先只送承諾；主機回了它的值之後才揭露自己的（見 LinkCrypto.PairCommitment）。
                 await LinkFrames.WriteAsync(stream, LinkJson.Build("pair", w =>
                 {
-                    w.WriteNumber("v", 1);
+                    w.WriteNumber("v", LinkVersions.Pairing);
+                    w.WriteBase64String("c", LinkCrypto.PairCommitment(clientPublic, clientNonce));
+                }), cts.Token).ConfigureAwait(false);
+
+                var hostSide = LinkMessage.Parse(await LinkFrames.ReadAsync(stream, LinkFrames.MaxPreAuthFrame,
+                    SurveyLinkTiming.HandshakeTimeout, cts.Token).ConfigureAwait(false));
+                if (hostSide.Type != "pair-host")
+                {
+                    SetState(ClientLinkState.Rejected, RejectDetail(hostSide));
+                    return false;
+                }
+
+                var hostPublic = hostSide.Bytes("pub", 32, 256);
+                var hostNonce = hostSide.Bytes("hn", LinkCrypto.NonceBytes, LinkCrypto.NonceBytes);
+                await LinkFrames.WriteAsync(stream, LinkJson.Build("pair-reveal", w =>
+                {
                     w.WriteBase64String("pub", clientPublic);
                     w.WriteBase64String("cn", clientNonce);
                 }), cts.Token).ConfigureAwait(false);
@@ -1270,13 +1324,10 @@ namespace Marketbuddy
                     SurveyLinkTiming.HandshakeTimeout, cts.Token).ConfigureAwait(false));
                 if (wait.Type != "pair-wait")
                 {
-                    SetState(ClientLinkState.Rejected,
-                        wait.Type == "reject" ? SurveyShare.CleanText(wait.Str("why", 32)) : wait.Type);
+                    SetState(ClientLinkState.Rejected, RejectDetail(wait));
                     return false;
                 }
 
-                var hostPublic = wait.Bytes("pub", 32, 256);
-                var hostNonce = wait.Bytes("hn", LinkCrypto.NonceBytes, LinkCrypto.NonceBytes);
                 byte[] key;
                 try
                 {

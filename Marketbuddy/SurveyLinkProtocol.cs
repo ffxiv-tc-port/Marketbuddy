@@ -74,6 +74,19 @@ namespace Marketbuddy
         }
     }
 
+    /// <summary>
+    /// 握手第一則的 <c>v</c>：一般連線（hello）與配對（pair）各自一個版本號，不同就拒絕並說明「兩台都要更新到同一版」。
+    /// 配對 1→2 加了承諾步驟；一般連線沒變，已配對的兩台不受影響。
+    /// </summary>
+    internal static class LinkVersions
+    {
+        internal const int Hello = 1;
+        internal const int Pairing = 2;
+
+        /// <summary>舊版連線端顯示拒絕原因的上限（它讀 <c>why</c> 時超過就當協定錯誤）。</summary>
+        internal const int MaxRejectWhy = 32;
+    }
+
     internal static class LinkCrypto
     {
         internal const int KeyBytes = 32;
@@ -108,6 +121,19 @@ namespace Marketbuddy
             var hash = sha.GetHashAndReset();
             var value = BinaryPrimitives.ReadUInt32BigEndian(hash) % 1_000_000u;
             return value.ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>
+        /// 配對的承諾：連線端先送這個，主機回了自己的公開金鑰與亂數之後才揭露自己的。
+        /// 主機那邊（或冒充主機的中間人）選自己的值時還不知道連線端的，就沒辦法挑值去湊出同一組 6 位數。
+        /// </summary>
+        internal static byte[] PairCommitment(byte[] clientPublic, byte[] clientNonce)
+        {
+            using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            sha.AppendData(Encoding.ASCII.GetBytes("mb-pair-commit"));
+            sha.AppendData(clientPublic);
+            sha.AppendData(clientNonce);
+            return sha.GetHashAndReset();
         }
 
         /// <summary>ECDH（P-256）共享祕密＋HKDF 導出長期金鑰；金鑰本身從來不上線。</summary>
@@ -188,7 +214,7 @@ namespace Marketbuddy
     {
         private static readonly HashSet<string> KnownTypes = new(StringComparer.Ordinal)
         {
-            "hello", "pair", "challenge", "auth", "reject", "pair-wait", "pair-ok", "pair-denied",
+            "hello", "pair", "pair-host", "pair-reveal", "challenge", "auth", "reject", "pair-wait", "pair-ok", "pair-denied",
             "welcome", "ping", "status", "list-begin", "list-chunk", "list-end", "list-result",
             "cmd", "cmd-result", "obs", "obs-ack",
         };

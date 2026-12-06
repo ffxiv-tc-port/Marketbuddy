@@ -146,6 +146,13 @@ namespace Marketbuddy
                 if (ImGui.Button("Deny".Loc() + "##mblinkdeny", new Vector2(Px(120), 0)))
                     host.ResolvePairing(false);
             }
+            else if (link.LastPairRefusal is { } refusal && DateTime.UtcNow - refusal.AtUtc < TimeSpan.FromMinutes(10))
+            {
+                ImGui.Spacing();
+                ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudOrange);
+                ImGui.TextWrapped(DrawText.Loc("?? (??)", refusal.Text, LocalTime(refusal.AtUtc)));
+                ImGui.PopStyleColor();
+            }
 
             ImGui.Spacing();
             var paired = conf.SurveyLinkHostKeyId.Length > 0;
@@ -369,6 +376,8 @@ namespace Marketbuddy
                         "unknown-key" => "The host no longer knows this computer (pairing revoked) - pair again.".Loc(),
                         "pair-denied" => "The host denied the pairing (or nobody answered in time).".Loc(),
                         "busy" => "The host is already pairing with someone else - try again.".Loc(),
+                        "version" => "The host runs a different Marketbuddy version: update Marketbuddy on both computers to the same version, then pair again.".Loc(),
+                        "commit-mismatch" => "The host stopped the pairing because what arrived did not match this computer's commitment (someone may be in between). Try pairing again.".Loc(),
                         _ => DrawText.Loc("The host refused the connection (??).", client.Detail),
                     });
                     ImGui.PopStyleColor();

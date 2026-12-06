@@ -46,6 +46,8 @@ internal static class Program
             Run(nameof(EmergencyStopGoesToRemoteControlledHelper), EmergencyStopGoesToRemoteControlledHelper);
             Run(nameof(KeyStoreSealsMigratesAndRefusesWrongKey), KeyStoreSealsMigratesAndRefusesWrongKey);
             Run(nameof(HostBindsToOneAddressOrRefuses), HostBindsToOneAddressOrRefuses);
+            Run(nameof(PairingCommitsBeforeRevealing), PairingCommitsBeforeRevealing);
+            Run(nameof(PairingVersionMismatchIsSpokenOnBothSides), PairingVersionMismatchIsSpokenOnBothSides);
             Run(nameof(LocalHaltRefusesRemoteStartAndResume), LocalHaltRefusesRemoteStartAndResume);
             Run(nameof(ListArrivesInChunks), ListArrivesInChunks);
             Run(nameof(ObservationsSyncIdempotentAndEachSideComputesOwn), ObservationsSyncIdempotentAndEachSideComputesOwn);
@@ -176,6 +178,22 @@ internal static class Program
         public (string KeyId, byte[] Key)? PairedKey() => Key;
         public void SavePairedKey(string keyId, byte[] key) => Key = (keyId, (byte[])key.Clone());
         public void ClearPairedKey() => Key = null;
+
+        public readonly List<string> Refusals = [];
+
+        public void PairingRefused(string address, string code)
+        {
+            lock (Refusals)
+                Refusals.Add(code);
+        }
+
+        public bool Refused(string code)
+        {
+            lock (Refusals)
+                return Refusals.Contains(code);
+        }
+
+        public string VersionMismatchWhy => "different version - update both";
 
         public OutgoingBatch? TakeOutgoing(int max)
         {
@@ -591,6 +609,116 @@ internal static class Program
         }
 
         Check("address not on this computer refuses to listen", refused);
+    }
+
+    /// <summary>
+    /// 配對承諾：連線端第一則只有承諾（沒有公開金鑰與亂數）；主機回了自己的值才揭露；揭露的跟承諾不符＝中止、不顯示代碼。
+    /// </summary>
+    private static void PairingCommitsBeforeRevealing()
+    {
+        // 假主機看連線端的第一則。
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var clientEp = new FakeEndpoint(NewDir());
+        using (var client = new SurveyLinkClient(clientEp, new IPEndPoint(IPAddress.Loopback, port)))
+        {
+            client.Start();
+            client.RequestPairing();
+            using var accepted = listener.AcceptTcpClient();
+            var first = LinkMessage.Parse(Read(accepted.GetStream()));
+            Check("first pairing message is a commitment", first.Type == "pair" && first.I32("v") == LinkVersions.Pairing
+                                                          && first.Bytes("c", 32, 32).Length == 32);
+            Check("no public key before the host answers", !first.Has("pub") && !first.Has("cn"));
+        }
+
+        listener.Stop();
+
+        // 真主機收到不符的揭露。
+        var hostEp = new FakeEndpoint(NewDir());
+        using var host = new SurveyLinkHost(hostEp);
+        host.Start(0);
+        using var raw = new TcpClient();
+        raw.Connect(IPAddress.Loopback, host.Port);
+        var s = raw.GetStream();
+        using var mine = LinkCrypto.NewEphemeral();
+        var pub = mine.ExportSubjectPublicKeyInfo();
+        var nonce = new byte[16];
+        Write(s, LinkJson.Build("pair", w =>
+        {
+            w.WriteNumber("v", LinkVersions.Pairing);
+            w.WriteBase64String("c", LinkCrypto.PairCommitment(pub, nonce));
+        }));
+        var hostSide = LinkMessage.Parse(Read(s));
+        Check("host answers with its own values", hostSide.Type == "pair-host" && hostSide.Bytes("hn", 16, 16).Length == 16);
+        var otherNonce = new byte[16];
+        otherNonce[0] = 1;
+        Write(s, LinkJson.Build("pair-reveal", w =>
+        {
+            w.WriteBase64String("pub", pub);
+            w.WriteBase64String("cn", otherNonce);
+        }));
+        var reject = LinkMessage.Parse(Read(s));
+        Check("mismatched reveal is refused", reject.Type == "reject" && reject.Str("why") == "commit-mismatch");
+        Check("host is told (screen and chat)", WaitFor(() => hostEp.Refused("commit-mismatch")));
+        Check("no code shown for a broken commitment", host.PendingPairing == null);
+        Check("host logs the stop", hostEp.Logged("承諾不符"));
+    }
+
+    /// <summary>配對協定版本不同：新主機拒絕舊版配對並把原因（舊版會原樣顯示）送回去、自己也提示；新連線端碰到舊主機的 version 拒絕要看得到。</summary>
+    private static void PairingVersionMismatchIsSpokenOnBothSides()
+    {
+        var hostEp = new FakeEndpoint(NewDir());
+        using var host = new SurveyLinkHost(hostEp);
+        host.Start(0);
+        using var raw = new TcpClient();
+        raw.Connect(IPAddress.Loopback, host.Port);
+        var s = raw.GetStream();
+        using var old = LinkCrypto.NewEphemeral();
+        Write(s, LinkJson.Build("pair", w =>
+        {
+            w.WriteNumber("v", 1);
+            w.WriteBase64String("pub", old.ExportSubjectPublicKeyInfo());
+            w.WriteBase64String("cn", new byte[16]);
+        }));
+        var reject = LinkMessage.Parse(Read(s));
+        var why = reject.Type == "reject" ? reject.Str("why", LinkVersions.MaxRejectWhy) : "-";
+        Check("old pairing gets the readable reason", why == hostEp.VersionMismatchWhy, why);
+        Check("reason fits what an old client accepts", hostEp.VersionMismatchWhy.Length <= LinkVersions.MaxRejectWhy);
+        Check("new host is told", WaitFor(() => hostEp.Refused("version")));
+        Check("new host shows no code", host.PendingPairing == null);
+
+        // 已配對的一般連線（hello）版本沒變：舊版 hello 照收。
+        var (h2, _, c2, _) = Paired();
+        using (h2)
+        using (c2)
+            Check("hello version unchanged, paired computers still connect", c2.IsConnected && h2.IsConnected);
+
+        // 新連線端碰到只認 v1 的舊主機。
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var task = Task.Run(() =>
+        {
+            using var accepted = listener.AcceptTcpClient();
+            var st = accepted.GetStream();
+            var first = LinkMessage.Parse(Read(st));
+            if (first.I32("v") != 1)
+                Write(st, LinkJson.Build("reject", w => w.WriteString("why", "version")));
+            Thread.Sleep(300);
+        });
+        var clientEp = new FakeEndpoint(NewDir());
+        using (var client = new SurveyLinkClient(clientEp, new IPEndPoint(IPAddress.Loopback, port)))
+        {
+            client.Start();
+            WaitFor(() => client.State == ClientLinkState.NeedsPairing);
+            client.RequestPairing();
+            Check("new client shows the version refusal", WaitFor(() => client.State == ClientLinkState.Rejected && client.Detail == "version"),
+                client.State + " " + client.Detail);
+        }
+
+        task.Wait(3000);
+        listener.Stop();
     }
 
     /// <summary>主機的全艦隊急停：另一台在跑主機交辦的（或狀態未知）就送停止；沒連著而最後狀態說在跑＝要說明送不出去。</summary>
