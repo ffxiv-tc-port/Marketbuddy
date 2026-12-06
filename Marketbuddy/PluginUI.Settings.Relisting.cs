@@ -521,6 +521,8 @@ namespace Marketbuddy
                 WrappedTooltip(homeHelp);
             HelpMarker(homeHelp);
 
+            DrawMultiCharSkipStable(tourOn);
+
             var multi = marketbuddy.MultiCharTour;
             DrawMultiCharModeCombo(tourOn, multi.IsArmed);
 
@@ -578,6 +580,35 @@ namespace Marketbuddy
                 DrawMultiCharacterSkippedLine(multi, "##mbmcrerunconfig", drawError: false);
                 ImGui.EndGroup();
             }
+        }
+
+        /// <summary>多角色重掛「跳過久未變動的掛單」與它的次數門檻（<see cref="StableListingBook"/>）。上一層關著時停用。</summary>
+        private void DrawMultiCharSkipStable(bool tourOn)
+        {
+            DrawNestIndicator(1);
+            var rowX = ImGui.GetCursorPosX();
+            if (!tourOn) ImGui.BeginDisabled();
+            if (ImGui.Checkbox(DrawText.Concat("Skip listings whose price was already right in the last".Loc(), "##mbmcstable"),
+                    ref conf.MultiCharTourSkipStable))
+                conf.Save();
+            var runsLabel = DrawText.Concat("relists in a row".Loc(), "##mbmcstableruns");
+            SameLineOrBelow(rowX, LabeledItemWidth(45, runsLabel));
+            ImGui.SetNextItemWidth(FontPx(45));
+            if (ImGui.InputInt(runsLabel, ref conf.MultiCharTourSkipStableRuns, 0))
+            {
+                conf.MultiCharTourSkipStableRuns = Math.Clamp(conf.MultiCharTourSkipStableRuns,
+                    StableListingBook.MinRuns, StableListingBook.MaxRuns);
+                conf.Save();
+            }
+
+            if (!tourOn) ImGui.EndDisabled();
+            var help = tourOn
+                ? "Off by default. Only in a multi-character round: a listing whose price the last relists in a row (this number, same retainer, item and quality) all found already right, and that is still listed at that price, is not looked up this round - each one saves about 2 seconds of market search. Once its last real check is more than ?? hours old it is always checked again, so with one round a day it is skipped at most every other day. Only checks made while this is on are counted, so the first rounds after turning it on skip nothing. Relisting by hand and \"Relist all retainers\" still check everything. Why 3 by default, from this plugin's own logs (Nov 15 - Dec 6): of listings that needed no new price 3 times in a row, about 68% still needed none at the next check; the rest stay at the old price until the next check (typically about 20% above the new lowest). 4 in a row: 74%, 5: 79% - higher is safer but skips fewer. Allowed range ??-??."
+                    .Loc((int)StableListingBook.RecheckAfter.TotalHours, StableListingBook.MinRuns, StableListingBook.MaxRuns)
+                : "Turn on \"Relist across characters together with AutoRetainer's multi mode\" first.".Loc();
+            if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                WrappedTooltip(help);
+            HelpMarker(help);
         }
 
         /// <summary>

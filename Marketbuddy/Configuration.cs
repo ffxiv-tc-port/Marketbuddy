@@ -306,6 +306,15 @@ namespace Marketbuddy
         public bool MultiCharTourListFromBags = false;
 
         /// <summary>
+        /// 多角色重掛跳過「久未變動」的掛單（不查價、不改價）。<b>預設關</b>（每格都查＝既有行為）。
+        /// 定義與門檻在 <see cref="StableListingBook"/>；只有開著時才記錄每格查價結果，所以剛開的前幾輪不會跳過任何一格。
+        /// </summary>
+        public bool MultiCharTourSkipStable = false;
+
+        /// <summary>連續幾次重掛都不用改價才算久未變動；夾在 <see cref="StableListingBook.MinRuns"/>..<see cref="StableListingBook.MaxRuns"/>。</summary>
+        public int MultiCharTourSkipStableRuns = StableListingBook.DefaultRuns;
+
+        /// <summary>
         /// 一整輪市場重掛跑完時，透過 IPC 請「塔塔露誇獎」(TataruPraise) 念一句。
         /// </summary>
         /// <remarks>
@@ -833,6 +842,8 @@ namespace Marketbuddy
                 conf.MarketTaxPercent = Math.Clamp(conf.MarketTaxPercent, 0, 25);
                 conf.MarketDataCacheSeconds = Math.Clamp(conf.MarketDataCacheSeconds, 0, 3600);
                 conf.CtrlPasteGuardRatio = CtrlPasteGuard.ClampRatio(conf.CtrlPasteGuardRatio);
+                conf.MultiCharTourSkipStableRuns = Math.Clamp(conf.MultiCharTourSkipStableRuns,
+                    StableListingBook.MinRuns, StableListingBook.MaxRuns);
                 conf.PriceSurveyCacheSeconds = Math.Clamp(conf.PriceSurveyCacheSeconds, 0, 3600);
                 conf.PriceSurveySkipHours = Math.Clamp(conf.PriceSurveySkipHours, 0, 168);
                 // 🔑 兩者的 0 都是「關閉」而不是「不限」，所以夾到 0 是安全方向

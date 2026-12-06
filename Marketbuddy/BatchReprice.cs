@@ -451,8 +451,18 @@ namespace Marketbuddy
             return true;
         }
 
-        public void Start()
+        public void Start() => Start(0);
+
+        /// <summary>上一次 <see cref="Start(int)"/> 因為久未變動而沒排進這一批的格數。</summary>
+        internal int LastStartStableSkipped { get; private set; }
+
+        /// <summary>
+        /// <paramref name="skipStableRuns"/> &gt; 0＝多角色重掛的「跳過久未變動的掛單」：
+        /// 連續這麼多次查價都不用改價的格這一批不排（規則見 <see cref="StableListingBook"/>）。0＝每格都查（原行為）。
+        /// </summary>
+        internal void Start(int skipStableRuns)
         {
+            LastStartStableSkipped = 0;
             if (!CanStart(out var reason))
             {
                 AutoRetainerBridge.ReportStartRefused(reason);
@@ -470,25 +480,67 @@ namespace Marketbuddy
             // Snapshot every listed slot of the active retainer. Pointers are
             // null-checked before any dereference.
             var jobs = new List<SlotJob>();
+            var retainerId = ActiveRetainerId();
+            var stableSkipped = 0;
             for (var i = 0; i < container->Size; i++)
             {
                 var slot = inventoryManager->GetInventorySlot(InventoryType.RetainerMarket, i);
                 if (slot == null || slot->ItemId == 0)
                     continue;
+                if (skipStableRuns > 0 && retainerId != 0
+                    && RetainerMarketPrice.TryGet(inventoryManager, slot->Slot, out var listed) && listed <= uint.MaxValue
+                    && StableListingLedger.ShouldSkip(StableKey(retainerId, slot), (uint)listed, skipStableRuns))
+                {
+                    stableSkipped++;
+                    continue;
+                }
+
                 jobs.Add(CreateSlotJob(slot));
             }
 
+            var active = retainerManager->GetActiveRetainer();
+            var retainerName = active == null ? string.Empty : active->NameString;
+            LastStartStableSkipped = stableSkipped;
+            if (stableSkipped > 0)
+                Log.Information($"[Marketbuddy] 多角色重掛：這位僱員 {stableSkipped} 格久未變動，這一輪不查價（排進 {jobs.Count} 格）。");
+
             if (jobs.Count == 0)
             {
-                ChatGui.PrintError("[Marketbuddy] Cannot start: ??".Loc("this retainer has nothing listed".Loc()));
+                if (stableSkipped > 0)
+                    ChatGui.Print("[Marketbuddy] ??: all ?? listing(s) have not needed a new price for a while, none checked this round"
+                        .Loc(retainerName, stableSkipped));
+                else
+                    ChatGui.PrintError("[Marketbuddy] Cannot start: ??".Loc("this retainer has nothing listed".Loc()));
                 return;
             }
 
             BeginBatch(jobs);
 
-            var active = retainerManager->GetActiveRetainer();
-            var retainerName = active == null ? string.Empty : active->NameString;
-            ChatGui.Print("[Marketbuddy] Relisting ?? item(s) (retainer: ??)...".Loc(jobs.Count, retainerName));
+            ChatGui.Print(stableSkipped > 0
+                ? "[Marketbuddy] Relisting ?? item(s) (retainer: ??), ?? long-unchanged listing(s) not checked this round..."
+                    .Loc(jobs.Count, retainerName, stableSkipped)
+                : "[Marketbuddy] Relisting ?? item(s) (retainer: ??)...".Loc(jobs.Count, retainerName));
+        }
+
+        /// <summary>沒改價的那一格（自家已是最低）：照架上現在的價記一次「不用改」；格子對不上就不記。</summary>
+        private void NoteStableAtListedPrice(SlotJob job)
+        {
+            var slot = GetMarketSlot(job.Slot);
+            if (slot == null || slot->ItemId != job.ItemId)
+                return;
+            if (RetainerMarketPrice.TryGet(InventoryManager.Instance(), job.Slot, out var listed) && listed is > 0 and <= uint.MaxValue)
+                NoteStable(job, (uint)listed, changed: false);
+        }
+
+        private static StableListingKey StableKey(ulong retainerId, InventoryItem* slot)
+            => new(retainerId, slot->ItemId, (slot->Flags & InventoryItem.ItemFlags.HighQuality) != 0);
+
+        /// <summary>重掛查價的結果記進久未變動紀錄；只在使用者開了那個選項時記（關著＝不多一個檔、不多寫檔）。</summary>
+        private void NoteStable(SlotJob job, uint price, bool changed)
+        {
+            if (job.ProbeOnly || !conf.MultiCharTourSkipStable || CurrentBatchRetainerId == 0)
+                return;
+            StableListingLedger.NoteChecked(new StableListingKey(CurrentBatchRetainerId, job.ItemId, job.IsHq), price, changed);
         }
 
         /// <summary>
@@ -1502,6 +1554,8 @@ namespace Marketbuddy
         {
             if (!job.QuickListed)
             {
+                if (conf.MultiCharTourSkipStable)
+                    NoteStableAtListedPrice(job);
                 Skip(job, "[Marketbuddy] ??: your own listing is already the lowest (?? gil)".Loc(
                     job.Name, ownLowest) + cacheTag);
                 return;
@@ -1856,6 +1910,7 @@ namespace Marketbuddy
             {
                 // 已經在該有的價格上 ＝ 這一格沒事了，同樣要從待處理清單上消失。
                 PendingActions.ClearSlot(CurrentBatchRetainerId, job.Slot);
+                NoteStable(job, newPrice, changed: false);
                 Skip(job, "[Marketbuddy] ??: already at ?? gil".Loc(job.Name, newPrice) + cacheTag);
                 return;
             }
@@ -1867,6 +1922,7 @@ namespace Marketbuddy
             }
 
             NoteChange(job.Slot, (uint)current, newPrice);
+            NoteStable(job, newPrice, changed: true);
             // 這一格處理完了，從「待處理」清單上消失。
             PendingActions.ClearSlot(CurrentBatchRetainerId, job.Slot);
             ProcessedSlots++;
@@ -2124,6 +2180,7 @@ namespace Marketbuddy
                 LowPriceDelistLedger.Note(job.ItemId, job.IsHq, job.SaleUnitPrice, job.SaleAtUtc, targetPrice);
 
             ForgetChange(job.Slot);
+            StableListingLedger.Forget(new StableListingKey(CurrentBatchRetainerId, job.ItemId, job.IsHq));
             PendingActions.ClearSlot(CurrentBatchRetainerId, job.Slot);
             ProcessedSlots++;
             DelistedCount++;

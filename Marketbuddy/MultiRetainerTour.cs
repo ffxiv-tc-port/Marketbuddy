@@ -85,6 +85,9 @@ namespace Marketbuddy
         private DateTime lastTalkClick = DateTime.MinValue;
         private bool suppressionHeld;
         private bool engineBatchAborted;
+
+        /// <summary>這一輪重掛要不要跳過久未變動的格（0＝不跳）；只有多角色重掛那一角會設，每次開跑重設。</summary>
+        private int skipStableRuns;
         private string engineAbortReason = string.Empty;
         private bool aborting;
 
@@ -356,17 +359,23 @@ namespace Marketbuddy
 
         public void Start(TourMode mode) => Start(mode, fromMultiCharLeg: false, null);
 
+        /// <summary>多角色重掛這一角的重掛段；<paramref name="skipStableRuns"/> &gt; 0＝跳過久未變動的掛單（見 <see cref="BatchReprice.Start(int)"/>）。</summary>
+        internal void StartForMultiCharReprice(int skipStableRuns)
+            => Start(TourMode.Reprice, fromMultiCharLeg: false, null, skipStableRuns);
+
         /// <summary>多角色巡迴這一角的背包段：只上 <paramref name="bagAllow"/> 裡的道具。</summary>
         internal void StartForMultiCharLeg(TourMode mode, IReadOnlySet<VendorSellKey> bagAllow)
             => Start(mode, fromMultiCharLeg: true, bagAllow);
 
-        private void Start(TourMode mode, bool fromMultiCharLeg, IReadOnlySet<VendorSellKey>? allow)
+        private void Start(TourMode mode, bool fromMultiCharLeg, IReadOnlySet<VendorSellKey>? allow, int skipStable = 0)
         {
             if (!CanStart(mode, out var reason, fromMultiCharLeg))
             {
                 AutoRetainerBridge.ReportStartRefused(reason);
                 return;
             }
+
+            skipStableRuns = mode == TourMode.Reprice ? skipStable : 0;
 
             // 出售（玩家所持物品）／補上架改選出售（僱員所持物品）：右鍵的來源是僱員物品欄。
             // 整理一輪先從玩家物品欄進（賣給商店要右鍵玩家背包），補上架前再換成僱員物品欄。
@@ -783,7 +792,23 @@ namespace Marketbuddy
 
                 engineBatchAborted = false;
                 engineAbortReason = string.Empty;
-                engine.Start();
+                if (skipStableRuns > 0 && ReferenceEquals(engine, repriceEngine))
+                {
+                    repriceEngine.Start(skipStableRuns);
+                    totalSkipped += repriceEngine.LastStartStableSkipped;
+                }
+                else
+                {
+                    engine.Start();
+                }
+                if (!engine.IsRunning && skipStableRuns > 0 && ReferenceEquals(engine, repriceEngine)
+                    && repriceEngine.LastStartStableSkipped > 0)
+                {
+                    // 整位僱員都久未變動：引擎已在聊天欄說了，算這位看過、沒事做。
+                    retainersDone++;
+                    return TickTaskResult.Done;
+                }
+
                 if (!engine.IsRunning)
                 {
                     // Could not start (e.g. nothing listed after all): count as

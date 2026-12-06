@@ -1037,7 +1037,8 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
 
         if (tour.CanStart(TourMode.Reprice, out var reason))
         {
-            tour.Start(TourMode.Reprice);
+            var stableConf = Configuration.GetOrLoad();
+            tour.StartForMultiCharReprice(stableConf.MultiCharTourSkipStable ? stableConf.MultiCharTourSkipStableRuns : 0);
             if (tour.IsRunning)
             {
                 EnterPhase(Phase.Touring);
