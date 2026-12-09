@@ -4,6 +4,7 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Colors;
 using Marketbuddy.Common;
+using TcUiKit;
 using static Marketbuddy.Common.ImGuiEx;
 
 namespace Marketbuddy
@@ -58,12 +59,18 @@ namespace Marketbuddy
             //    續跑接上去的那半段會用不同的規則，兩半合起來就不是同一份資料了。
             using (Disabled(running || paused))
             {
-                if (ImGui.Checkbox("Take the list from InventoryTools' log file (covers every character's retainers)".Loc(),
+                if (ImGui.Checkbox(DrawText.Concat("List from InventoryTools' log file".Loc(), "###mbPriceSurveyAllCharacters"),
                         ref conf.PriceSurveyAllCharacters))
                     conf.Save();
-                TooltipInDisabled(
-                    "Off = try in order: the retainer sell list if it is open (that retainer only), otherwise AllaganTools (every retainer of the current character), and the log file as a last resort.\nOn (default) = read InventoryTools' inventories.csv directly, covering every character's retainers; the downside is that its freshness depends on when InventoryTools last wrote to disk."
-                        .Loc());
+                if (TooltipHovered())
+                {
+                    using var tip = TcUi.BeginTooltip();
+                    ImGui.TextUnformatted("Take the list from InventoryTools' log file (covers every character's retainers)".Loc());
+                    ImGui.Spacing();
+                    ImGui.TextUnformatted(
+                        "Off = try in order: the retainer sell list if it is open (that retainer only), otherwise AllaganTools (every retainer of the current character), and the log file as a last resort.\nOn (default) = read InventoryTools' inventories.csv directly, covering every character's retainers; the downside is that its freshness depends on when InventoryTools last wrote to disk."
+                            .Loc());
+                }
 
                 if (ImGui.Checkbox("Only survey items the last round showed as undercut".Loc(), ref conf.PriceSurveyOnlyUndercut))
                     conf.Save();

@@ -33,9 +33,11 @@ namespace Marketbuddy
 
 
             ImGui.Spacing();
-            if (ImGui.Checkbox("Holding CTRL pastes a price from the clipboard and confirms it".Loc(),
+            if (ImGui.Checkbox(DrawText.Concat("Hold CTRL to paste and confirm a price".Loc(), "###mbHoldCtrlToPaste"),
                     ref conf.HoldCtrlToPaste))
                 conf.Save();
+            FullLabelTip("Holding CTRL pastes a price from the clipboard and confirms it".Loc());
+            HelpMarker("Holding CTRL pastes a price from the clipboard and confirms it".Loc());
             DrawCtrlPasteGuardSettings();
 
             ImGui.Spacing();
@@ -70,14 +72,18 @@ namespace Marketbuddy
             DrawPriceRoundingSettings();
 
             DrawNestIndicator(1);
+            var undercutText = GetUndercutText();
             if (ImGui.Checkbox(
-                    DrawText.Loc("Clicking a price copies that price with a ?? undercut to the clipboard", GetUndercutText()),
+                    DrawText.Concat(DrawText.Loc("Click a price: copy it minus ??", undercutText), "###mbSaveToClipboard"),
                     ref conf.SaveToClipboard))
                 conf.Save();
+            var copyFull = DrawText.Loc("Clicking a price copies that price with a ?? undercut to the clipboard", undercutText);
+            FullLabelTip(copyFull);
+            HelpMarker(copyFull);
 
             DrawNestIndicator(1);
             if (ImGui.Checkbox(
-                    DrawText.Loc("Clicking a price sets your price as that price with a ?? undercut", GetUndercutText()),
+                    DrawText.Concat(DrawText.Loc("Click a price: set yours to it minus ??", undercutText), "###mbAutoInputNewPrice"),
                     ref conf.AutoInputNewPrice))
             {
                 if (!conf.AutoInputNewPrice)
@@ -85,10 +91,16 @@ namespace Marketbuddy
                 conf.Save();
             }
 
+            var setFull = DrawText.Loc("Clicking a price sets your price as that price with a ?? undercut", undercutText);
+            FullLabelTip(setFull);
+            HelpMarker(setFull);
+
             DrawNestIndicator(2);
-            if (!conf.AutoInputNewPrice) PushStyleDisabled();
+            // 推／彈只看推入當下存的區域變數。
+            var autoInputOn = conf.AutoInputNewPrice;
+            if (!autoInputOn) PushStyleDisabled();
             if (ImGui.Checkbox(
-                    "Closes the price list and confirms the new price after selecting it from the list".Loc(),
+                    DrawText.Concat("Then close the list and confirm".Loc(), "###mbAutoConfirmNewPrice"),
                     ref conf.AutoConfirmNewPrice))
             {
                 if (!conf.AutoInputNewPrice)
@@ -96,7 +108,9 @@ namespace Marketbuddy
                 conf.Save();
             }
 
-            if (!conf.AutoInputNewPrice) PopStyleDisabled();
+            FullLabelTip("Closes the price list and confirms the new price after selecting it from the list".Loc());
+            HelpMarker("Closes the price list and confirms the new price after selecting it from the list".Loc());
+            if (!autoInputOn) PopStyleDisabled();
         }
 
         /// <summary>CTRL 貼上自動確認前的市價比對（<see cref="CtrlPasteGuard"/>）；CTRL 貼上關著時整段淡化。</summary>

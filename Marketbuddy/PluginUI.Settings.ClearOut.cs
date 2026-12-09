@@ -53,10 +53,11 @@ namespace Marketbuddy
 
         private void DrawQuickListSkip()
         {
-            if (ImGui.Checkbox("Quick listing and batch listing skip items recently delisted for a low price".Loc(),
+            if (ImGui.Checkbox(DrawText.Concat("Skip items recently delisted for a low price".Loc(), "###mbQuickListSkipLowPriceDelisted"),
                     ref conf.QuickListSkipLowPriceDelisted))
                 conf.Save();
-            HelpMarker(
+            FullLabelTip("Quick listing and batch listing skip items recently delisted for a low price".Loc());
+            HelpMarker("Quick listing and batch listing skip items recently delisted for a low price".Loc(),
                 "On by default. Items that relisting took off the board because their price fell below the NPC price or below your minimum are not quick-listed again: the right-click menu stays open with a one-line note in chat, so you can still pick \"Put up for sale\" yourself. Batch listing does not price-check them either and treats them as below your threshold (from your bags they go on the sell-to-shop list, nothing is sold until you press that button). An item comes off this list by itself once relisting prices it at or above your thresholds again, or when you remove it; either way it only comes back if it is delisted for a low price again. The delist record itself is kept for the export above."
                     .Loc());
             if (!conf.QuickListSkipLowPriceDelisted)

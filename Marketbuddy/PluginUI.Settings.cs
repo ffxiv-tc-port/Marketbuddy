@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Numerics;
+using Dalamud.Interface;
 using Dalamud.Interface.Colors;
 using Dalamud.Bindings.ImGui;
+using TcUiKit;
 using static Marketbuddy.Common.ImGuiEx;
 
 namespace Marketbuddy
@@ -121,13 +123,13 @@ namespace Marketbuddy
                 conf.Save();
             if (ImGui.IsItemHovered())
                 WrappedTooltip(
-                    "Ticked: every description in this window is shown in full under its setting.\nUnticked: hover the (?) to read it, or click it to keep that one open until the game is restarted.\nThis option is saved."
+                    "Ticked: every description in this window is shown in full under its setting.\nUnticked: hover the info icon to read it, or click it to keep that one open until the game is restarted.\nThis option is saved."
                         .Loc());
         }
 
         /// <summary>
-        /// 列尾的「(?)」：長說明收進滑鼠提示，<paramref name="more"/> 另起一段。放不下就換到下一行。
-        /// 設定頁內點一下會在下一行展開全文；勾「顯示全部說明」時不畫「(?)」、直接展開。
+        /// 列尾的說明圖示（TC UI kit 外觀）：長說明收進滑鼠提示，<paramref name="more"/> 另起一段。放不下就換到下一行。
+        /// 設定頁內點一下會在下一行展開全文；勾「顯示全部說明」時不畫圖示、直接展開。
         /// </summary>
         private static void HelpMarker(string text, string? more = null)
         {
@@ -137,16 +139,16 @@ namespace Marketbuddy
                 return;
             }
 
-            SameLineIfFits(ImGui.CalcTextSize("(?)").X);
-            ImGui.TextDisabled("(?)");
+            SameLineIfFits(InfoIconWidth());
+            var hovered = TcUi.InfoMarker(sameLine: false, clickable: helpInline);
             var open = helpInline && ExpandedHelp.Contains(text);
-            HelpToggleInteraction(text, more, open);
+            HelpToggleInteraction(hovered, text, more, open);
             if (open)
                 InlineHelpText(text, more, true);
         }
 
         /// <summary>
-        /// 獨占一行的固定說明：平常收成「(?) 說明」，滑鼠移上看全文、點一下展開；勾「顯示全部說明」時直接畫全文。
+        /// 獨占一行的固定說明：平常收成「說明圖示＋說明」，滑鼠移上看全文、點一下展開；勾「顯示全部說明」時直接畫全文。
         /// 只給設定頁內用（彈出框裡照舊用 <see cref="HelpMarker"/>）。
         /// </summary>
         private static void HelpLine(string text)
@@ -158,16 +160,28 @@ namespace Marketbuddy
             }
 
             var open = ExpandedHelp.Contains(text);
-            ImGui.TextDisabled(open ? "(?) Hide description".Loc() : "(?) Description".Loc());
-            HelpToggleInteraction(text, null, open);
+            var hovered = TcUi.InfoMarker(sameLine: false, clickable: true);
+            ImGui.SameLine(0f, ImGui.GetStyle().ItemInnerSpacing.X);
+            ImGui.TextDisabled(open ? "Hide help".Loc() : "Help".Loc());
+            hovered |= TcUi.Hovered();
+            HelpToggleInteraction(hovered, text, null, open);
             if (open)
                 InlineHelpText(text, null, true);
         }
 
-        /// <summary>剛畫好的「(?)」的滑鼠互動：收起時給提示；設定頁內點一下切換展開。停用區段裡也要有反應。</summary>
-        private static void HelpToggleInteraction(string text, string? more, bool open)
+        /// <summary>說明圖示在目前字級下的寬度（給「放得下才接同一行」用）。</summary>
+        private static float InfoIconWidth()
         {
-            if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            ImGui.PushFont(UiBuilder.IconFont);
+            var width = ImGui.CalcTextSize(FontAwesomeIcon.InfoCircle.ToIconString()).X;
+            ImGui.PopFont();
+            return width;
+        }
+
+        /// <summary>剛畫好的說明圖示的滑鼠互動：收起時給提示；設定頁內點一下切換展開。停用區段裡也要有反應。</summary>
+        private static void HelpToggleInteraction(bool hovered, string text, string? more, bool open)
+        {
+            if (!hovered)
                 return;
             if (!open)
                 WrappedTooltip(text, more);
@@ -194,22 +208,26 @@ namespace Marketbuddy
             if (indent) ImGui.Unindent(indentWidth);
         }
 
-        /// <summary>會自動換行的滑鼠提示；停用（或淡化）區段裡打開也要全亮。</summary>
+        /// <summary>會自動換行的滑鼠提示（TC UI kit：全亮、35 個字高換行）。</summary>
         private static void WrappedTooltip(string text, string? more = null)
         {
-            ImGui.PushStyleVar(ImGuiStyleVar.Alpha, 1f);
-            ImGui.BeginTooltip();
-            ImGui.PushTextWrapPos(ImGui.GetFontSize() * 32f);
+            using var tip = TcUi.BeginTooltip();
             ImGui.TextUnformatted(text);
             if (more != null)
             {
                 ImGui.Spacing();
                 ImGui.TextUnformatted(more);
             }
+        }
 
-            ImGui.PopTextWrapPos();
-            ImGui.EndTooltip();
-            ImGui.PopStyleVar();
+        /// <summary>
+        /// 縮短過的勾選框標籤或列上警示：滑鼠指著看原本的完整句子（勾選框的完整句子另放在說明圖示的第一段，
+        /// 勾「顯示全部說明」時也看得到）。
+        /// </summary>
+        private static void FullLabelTip(string fullLabel)
+        {
+            if (TcUi.Hovered())
+                WrappedTooltip(fullLabel);
         }
 
         /// <summary>

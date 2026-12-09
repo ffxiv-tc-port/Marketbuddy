@@ -123,9 +123,10 @@ namespace Marketbuddy
             if (!marketOn) ImGui.EndDisabled();
 
             DrawNestIndicator(2);
-            changed |= ImGui.Checkbox("Also show what you receive, how much is cheaper and how long it takes to sell".Loc(),
+            changed |= ImGui.Checkbox(DrawText.Concat("Also show net, cheaper count and days to sell".Loc(), "###mbLiveSellListWatchColumns"),
                 ref conf.LiveSellListWatchColumns);
-            HelpMarker(
+            FullLabelTip("Also show what you receive, how much is cheaper and how long it takes to sell".Loc());
+            HelpMarker("Also show what you receive, how much is cheaper and how long it takes to sell".Loc(),
                 "Up to three extra columns, purely informational. What you receive is the whole stack after the market tax of the retainer's city - marked with a ~ when the game has not sent this week's rates yet and the fallback tax set under Price safeguards is used instead. How many items of the same quality are listed for less than yours on your own world, and how many days the cheaper ones plus yours take to sell at the last 7 days' pace, both come from Universalis - but only after you press \"Look up sales\" on the panel; until then the cells show a grey question mark, never a zero. Rows whose Universalis data is more than a day old are faded. Nothing is ever listed, repriced or bought because of these numbers."
                     .Loc());
 
@@ -259,10 +260,11 @@ namespace Marketbuddy
         /// </summary>
         private void DrawPriceSurveyEntry()
         {
-            if (ImGui.Checkbox("Cross-world price survey (reads only, never changes a price)".Loc(),
+            if (ImGui.Checkbox(DrawText.Concat("Cross-world price survey (read-only)".Loc(), "###mbPriceSurveyEnabled"),
                     ref conf.PriceSurveyEnabled))
                 conf.Save();
-            HelpMarker(
+            FullLabelTip("Cross-world price survey (reads only, never changes a price)".Loc());
+            HelpMarker("Cross-world price survey (reads only, never changes a price)".Loc(),
                 "Take your own listings around the worlds and look up what each of them is going for, one item at a time, then compare. Nothing happens on its own: you press a button once per world, and travelling to the next world is a separate button - unless you arm a round yourself in the survey window, which is off by default. It only ever sends the same market query the game's own search sends - no price is changed, nothing is listed or delisted. Results are appended to price_survey.csv in this plugin's config folder."
                     .Loc());
 

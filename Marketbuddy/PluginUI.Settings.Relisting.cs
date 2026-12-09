@@ -20,9 +20,11 @@ namespace Marketbuddy
                 MaximumStackSizeChanged();
 
             DrawNestIndicator(1);
-            if (ImGui.Checkbox("Adjust maximum stack size in retainer sell list UI".Loc(),
+            if (ImGui.Checkbox(DrawText.Concat("Stack limit setting in the sell list".Loc(), "###mbAdjustMaxStackSizeInSellList"),
                     ref conf.AdjustMaxStackSizeInSellList))
                 conf.Save();
+            FullLabelTip("Adjust maximum stack size in retainer sell list UI".Loc());
+            HelpMarker("Adjust maximum stack size in retainer sell list UI".Loc());
 
             ImGui.Spacing();
             ImGui.TextWrapped("Quick listing: hold this key and right-click an item to put it up for sale".Loc());
@@ -148,9 +150,11 @@ namespace Marketbuddy
             var lastSoldOn = conf.RelistUseLastSoldPrice;
             DrawNestIndicator(1);
             if (!lastSoldOn) PushStyleDisabled();
-            if (ImGui.Checkbox("Ignore quality: use the newer of that item's HQ and NQ sales".Loc(),
+            if (ImGui.Checkbox(DrawText.Concat("Ignore quality".Loc(), "###mbRelistLastSoldIgnoreQuality"),
                     ref conf.RelistLastSoldIgnoreQuality))
                 conf.Save();
+            FullLabelTip("Ignore quality: use the newer of that item's HQ and NQ sales".Loc());
+            HelpMarker("Ignore quality: use the newer of that item's HQ and NQ sales".Loc());
 
             DrawNestIndicator(1);
             var saleAgeRowX = ImGui.GetCursorPosX();
@@ -169,10 +173,11 @@ namespace Marketbuddy
                     .Loc());
 
             DrawNestIndicator(1);
-            if (ImGui.Checkbox("Don't follow a lower last sale that is one of your own prices".Loc(),
+            if (ImGui.Checkbox(DrawText.Concat("Skip a last sale at your own price".Loc(), "###mbRelistSkipOwnSalePrice"),
                     ref conf.RelistSkipOwnSalePrice))
                 conf.Save();
-            HelpMarker(
+            FullLabelTip("Don't follow a lower last sale that is one of your own prices".Loc());
+            HelpMarker("Don't follow a lower last sale that is one of your own prices".Loc(),
                 "Off by default. When the most recent sale is lower than the cheapest listing on your world, the item is normally priced at that sale. Often that sale is just one of your own retainers' listings being bought, and following it keeps dragging your price back down to your own earlier price. With this on, a sale at exactly a price your retainers have up now, or had up in the last ?? days (same item and quality), is not followed: the item is priced from the cheapest listing instead, and the chat line and the log say so. When nobody else is listing the item the sale is still used. It can misjudge: if someone else listed at exactly the same price (for example by copying yours) and that sold, it is treated as yours too and not followed that time. Your prices come from the retainer sell lists Marketbuddy has already seen (\"Record what disappears from your retainers' listings\"); nothing new is saved for this."
                     .Loc(OwnPriceIndex.WindowDays));
             if (conf.RelistSkipOwnSalePrice)
@@ -215,18 +220,21 @@ namespace Marketbuddy
                     .Loc());
 
             ImGui.Spacing();
-            if (ImGui.Checkbox("HQ items only undercut other HQ listings".Loc(), ref conf.BatchCompareHqOnly))
+            if (ImGui.Checkbox(DrawText.Concat("HQ only undercuts HQ".Loc(), "###mbBatchCompareHqOnly"), ref conf.BatchCompareHqOnly))
                 conf.Save();
+            FullLabelTip("HQ items only undercut other HQ listings".Loc());
+            HelpMarker("HQ items only undercut other HQ listings".Loc());
 
-            if (ImGui.Checkbox("Treat every character's retainers as your own".Loc(),
+            if (ImGui.Checkbox(DrawText.Concat("Every character's retainers count as yours".Loc(), "###mbTreatAllCharactersRetainersAsOwn"),
                     ref conf.TreatAllCharactersRetainersAsOwn))
             {
                 OwnRetainers.Invalidate();
                 conf.Save();
             }
 
+            FullLabelTip("Treat every character's retainers as your own".Loc());
             var (otherTotal, fromSellLists, fromAutoRetainer) = OwnRetainers.OtherCounts;
-            HelpMarker(
+            HelpMarker("Treat every character's retainers as your own".Loc(),
                 "On by default. Your alts' listings are not undercut: when the cheapest listing belongs to any of your retainers, the slot is left alone (a quick-listed item matches it), just as it already was for the character you are on. Retainers are known from every sell list Marketbuddy has seen and from AutoRetainer's character data; with neither available only the current character counts. Known right now: ?? other retainer(s) (?? from sell lists, ?? from AutoRetainer)."
                     .Loc(CountOrUnknown(otherTotal), CountOrUnknown(fromSellLists), CountOrUnknown(fromAutoRetainer)));
 
@@ -267,9 +275,11 @@ namespace Marketbuddy
         /// <summary>「價格防護」：重掛時自動下架的兩條規則、下架後賣給商店，以及疑似打錯價的保護。</summary>
         private void DrawPriceSafeguardsPage()
         {
-            if (ImGui.Checkbox("Delist items whose market net (after tax) is below the NPC vendor price".Loc(),
+            if (ImGui.Checkbox(DrawText.Concat("Delist when net is below the NPC price".Loc(), "###mbBatchDelistBelowVendor"),
                     ref conf.BatchDelistBelowVendor))
                 conf.Save();
+            FullLabelTip("Delist items whose market net (after tax) is below the NPC vendor price".Loc());
+            HelpMarker("Delist items whose market net (after tax) is below the NPC vendor price".Loc());
 
             DrawNestIndicator(1);
             ImGui.SetNextItemWidth(FontPx(45));
@@ -294,10 +304,11 @@ namespace Marketbuddy
             }
 
             ImGui.Spacing();
-            if (ImGui.Checkbox("Offer to have a retainer sell those delisted items to the shop".Loc(),
+            if (ImGui.Checkbox(DrawText.Concat("Show the \"Sell to the shop\" button".Loc(), "###mbVendorSellAfterDelist"),
                     ref conf.VendorSellAfterDelist))
                 conf.Save();
-            HelpMarker(
+            FullLabelTip("Offer to have a retainer sell those delisted items to the shop".Loc());
+            HelpMarker("Offer to have a retainer sell those delisted items to the shop".Loc(),
                 "Off by default. Only the two automatic delists above are recorded, and only when they go back into your own bags (\"Delist destination\" is Player inventory). Nothing is ever sold on its own: once something has been delisted a \"Sell to the shop\" button appears next to the sell list, and pressing it (twice, to confirm) has the retainer sell the ticked stacks through the game's own right-click \"Have Retainer Sell Items\", one at a time. A stack is only sold if it turned up in a slot of its own this round and holds exactly the delisted amount; anything that merged into a stack you already had, or no longer matches, is listed as \"by hand\" and left alone."
                     .Loc());
             DrawVendorSellMergedStacks();
@@ -335,10 +346,11 @@ namespace Marketbuddy
                 conf.Save();
 
             DrawNestIndicator(1);
-            if (ImGui.Checkbox("Judge by the recent sale median when there is one (both directions)".Loc(),
+            if (ImGui.Checkbox(DrawText.Concat("Judge by the recent sale median".Loc(), "###mbAnomalyGuardUseSaleHistory"),
                     ref conf.AnomalyGuardUseSaleHistory))
                 conf.Save();
-            HelpMarker(
+            FullLabelTip("Judge by the recent sale median when there is one (both directions)".Loc());
+            HelpMarker("Judge by the recent sale median when there is one (both directions)".Loc(),
                 "On by default. The yardstick is the consensus of the latest sales of the item on your data centre (how many and how far back is set below): the median of those sales after odd one-off prices - the multiplier above (or more) away from the first median - are left out, and only when at least ?? sales are left. The cheapest listing and the last sale are both compared against it instead of against the next seller. A price that is the multiplier above (or more) away from it in either direction - typically somebody moving gil between their own characters with a silly price - is ignored, unless something else seen right now backs it up (another seller or the last sale in the same range), which is what a real market move looks like. If that leaves nothing to price by, the slot is left alone as above (a new listing can use the fallback below instead). Items without enough sales are judged the old way, except that a next seller far above the consensus or above the ordinary listings on other worlds is treated as an odd one-off listing and not used as the yardstick. The gil threshold above only applies to the next-seller test. Needs \"Also price from the most recent sale, and use whichever is lower\" on, because that is where the sales come from."
                     .Loc(PriceConsensus.MinEntries));
             if (conf.AnomalyGuardUseSaleHistory)
@@ -360,8 +372,9 @@ namespace Marketbuddy
                 {
                     DrawNestIndicator(2);
                     ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudGrey);
-                    ImGui.TextWrapped("Not in effect: \"Also price from the most recent sale, and use whichever is lower\" is off, so there are no sales to take a median of.".Loc());
+                    ImGui.TextWrapped("Not in effect: turn on \"Also price from the most recent sale\" first".Loc());
                     ImGui.PopStyleColor();
+                    FullLabelTip("Not in effect: \"Also price from the most recent sale, and use whichever is lower\" is off, so there are no sales to take a median of.".Loc());
                 }
             }
 
@@ -388,10 +401,11 @@ namespace Marketbuddy
         private void DrawNewListingFallbackSettings()
         {
             ImGui.Spacing();
-            if (ImGui.Checkbox("When listing something new that nobody else is selling, price it from recent sales or other worlds".Loc(),
+            if (ImGui.Checkbox(DrawText.Concat("New listings nobody sells: use other prices".Loc(), "###mbNewListingFallbackEnabled"),
                     ref conf.NewListingFallbackEnabled))
                 conf.Save();
-            HelpMarker(
+            FullLabelTip("When listing something new that nobody else is selling, price it from recent sales or other worlds".Loc());
+            HelpMarker("When listing something new that nobody else is selling, price it from recent sales or other worlds".Loc(),
                 "On by default. Only for putting new things on the board: batch listing (including the all-retainers top-up and the tidy round) and a quick-listed slot still parked at the price cap. When nobody else is listing the item on your own world and the last sale is missing or older than your limit, the price is the consensus of the latest sales on your data centre (see below), rounded down to 100 gil; with fewer than ?? usable sales it is the cheapest ordinary listing on another world of your data centre (Universalis plus your own cross-world survey, inside the same number of days, with your undercut applied). When the only reference price was set aside as an odd one-off (mistyped or moving gil) and there is a consensus price, the consensus is used instead of skipping the item. Everything else still applies afterwards: your minimum price, the NPC vendor check and the recently-delisted skip. Listings that already have a price are never touched by this - relisting them works as before - and once listed, the survey and relisting pick them up like anything else. Needs \"Also price from the most recent sale, and use whichever is lower\" on."
                     .Loc(PriceConsensus.MinEntries));
 
@@ -425,8 +439,9 @@ namespace Marketbuddy
             {
                 DrawNestIndicator(1);
                 ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudGrey);
-                ImGui.TextWrapped("Not in effect: \"Also price from the most recent sale, and use whichever is lower\" is off, so there are no sales or other-world listings to fall back on.".Loc());
+                ImGui.TextWrapped("Not in effect: turn on \"Also price from the most recent sale\" first".Loc());
                 ImGui.PopStyleColor();
+                FullLabelTip("Not in effect: \"Also price from the most recent sale, and use whichever is lower\" is off, so there are no sales or other-world listings to fall back on.".Loc());
             }
         }
 
@@ -461,35 +476,39 @@ namespace Marketbuddy
         /// </summary>
         private void DrawTourSettingsPage()
         {
-            if (ImGui.Checkbox("Offer \"Replenish all retainers\" next to the retainer list".Loc(),
+            if (ImGui.Checkbox(DrawText.Concat("Show the \"Replenish all retainers\" button".Loc(), "###mbReplenishTourEnabled"),
                     ref conf.ReplenishTourEnabled))
                 conf.Save();
-            HelpMarker(
+            FullLabelTip("Offer \"Replenish all retainers\" next to the retainer list".Loc());
+            HelpMarker("Offer \"Replenish all retainers\" next to the retainer list".Loc(),
                 "Off by default. Visits every retainer like the relist tour, relists what is already up, then fills free market slots from that retainer's own inventory - but only with the items you ticked for that retainer in the batch listing panel (open the sell list with \"Sell items in your retainer's inventory\" to tick them). Items just delisted on this visit are not put straight back up. Items below your thresholds stay in the retainer's inventory and are only mentioned in the summary. It is never part of the multi-character round."
                     .Loc());
 
             ImGui.Spacing();
-            if (ImGui.Checkbox("Offer \"Tidy up this character\" next to the retainer list".Loc(), ref conf.TidyRoundEnabled))
+            if (ImGui.Checkbox(DrawText.Concat("Show the \"Tidy up this character\" button".Loc(), "###mbTidyRoundEnabled"), ref conf.TidyRoundEnabled))
                 conf.Save();
-            HelpMarker(
+            FullLabelTip("Offer \"Tidy up this character\" next to the retainer list".Loc());
+            HelpMarker("Offer \"Tidy up this character\" next to the retainer list".Loc(),
                 "Off by default. One button (pressed twice to confirm) that visits each of this character's retainers in turn and, for each one: relists what is up, has the retainer sell to the shop what that relisting just took off the board into your bags, then fills free market slots from the retainer's inventory with the items you ticked for it. Every step keeps its own safeguards (thresholds, the sell-to-shop checks, the ticked items). Needs \"Offer to have a retainer sell those delisted items to the shop\" on. ESC, Cancel or the fleet emergency stop ends the whole round. It only runs when you press it - never from AutoRetainer, never in the multi-character round."
                     .Loc());
 
             ImGui.Spacing();
-            if (ImGui.Checkbox("Offer \"List from your bags at retainers with free slots\" next to the retainer list".Loc(),
+            if (ImGui.Checkbox(DrawText.Concat("Show the \"List from your bags\" button".Loc(), "###mbBagListTourEnabled"),
                     ref conf.BagListTourEnabled))
                 conf.Save();
-            HelpMarker(
+            FullLabelTip("Offer \"List from your bags at retainers with free slots\" next to the retainer list".Loc());
+            HelpMarker("Offer \"List from your bags at retainers with free slots\" next to the retainer list".Loc(),
                 "Off by default. One button that visits this character's retainers in turn, enters \"Sell items in your inventory\" and lists the items you ticked in the batch listing panel from your bags - same pricing, thresholds and \"Don't auto-list\" list as the batch listing button. When a retainer's market fills up it moves on to the next; it ends when nothing ticked is left in your bags or every retainer has been visited, then shows a summary next to the retainer list. Retainers whose market was full the last time Marketbuddy saw their sell list are skipped; retainers it has never seen are visited. Nothing is relisted. It only runs when you press it, or in a multi-character round you armed by hand with \"List from bags, then relist\" picked - never from AutoRetainer on its own. ESC, Cancel or the fleet emergency stop ends it."
                     .Loc());
 
             ImGui.Spacing();
             ImGui.Separator();
             ImGui.Spacing();
-            if (ImGui.Checkbox("Relist across characters together with AutoRetainer's multi mode".Loc(),
+            if (ImGui.Checkbox(DrawText.Concat("Multi-character relist (AutoRetainer)".Loc(), "###mbMultiCharTourEnabled"),
                     ref conf.MultiCharTourEnabled))
                 conf.Save();
-            HelpMarker(
+            FullLabelTip("Relist across characters together with AutoRetainer's multi mode".Loc());
+            HelpMarker("Relist across characters together with AutoRetainer's multi mode".Loc(),
                 "Needs AutoRetainer. Each time AutoRetainer has finished a character and is about to log out to the next one, it hands over and this plugin runs one all-retainer relist tour, then hands control straight back. You have to arm it by hand for each round: arming is never saved, so restarting the game or reloading the plugin always leaves it off, and it disarms itself as soon as every character in the round is done. Nothing walks your character anywhere - a character that is not standing within reach of a summoning bell is simply skipped, unless you turn on \"In a Company Workshop, let AutoRetainer walk up to a nearby bell that is out of reach\" or \"When there is no summoning bell nearby, let AutoRetainer take the character back to its own house\"."
                     .Loc());
 
@@ -497,29 +516,31 @@ namespace Marketbuddy
             var tourOn = conf.MultiCharTourEnabled;
             DrawNestIndicator(1);
             if (!tourOn) ImGui.BeginDisabled();
-            if (ImGui.Checkbox("In a Company Workshop, let AutoRetainer walk up to a nearby bell that is out of reach".Loc(),
+            if (ImGui.Checkbox(DrawText.Concat("Walk to an out-of-reach workshop bell".Loc(), "###mbMultiCharTourApproachWorkshopBell"),
                     ref conf.MultiCharTourApproachWorkshopBell))
                 conf.Save();
             if (!tourOn) ImGui.EndDisabled();
+            var bellLabel = "In a Company Workshop, let AutoRetainer walk up to a nearby bell that is out of reach".Loc();
             var bellHelp = tourOn
                 ? "Only inside a Company Workshop and only for a summoning bell within 20 m: AutoRetainer walks your character up to it the same way it does before opening a workshop bell itself, then this plugin opens the bell. Off: such a character waits out the timeout and is skipped, as before.".Loc()
                 : "Turn on \"Relist across characters together with AutoRetainer's multi mode\" first.".Loc();
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                WrappedTooltip(bellHelp);
-            HelpMarker(bellHelp);
+                WrappedTooltip(bellLabel, bellHelp);
+            HelpMarker(bellLabel, bellHelp);
 
             DrawNestIndicator(1);
             if (!tourOn) ImGui.BeginDisabled();
-            if (ImGui.Checkbox("When there is no summoning bell nearby, let AutoRetainer take the character back to its own house".Loc(),
+            if (ImGui.Checkbox(DrawText.Concat("No bell nearby: teleport home".Loc(), "###mbMultiCharTourReturnHomeWhenNoBell"),
                     ref conf.MultiCharTourReturnHomeWhenNoBell))
                 conf.Save();
             if (!tourOn) ImGui.EndDisabled();
+            var homeLabel = "When there is no summoning bell nearby, let AutoRetainer take the character back to its own house".Loc();
             var homeHelp = tourOn
                 ? "Off by default, and only inside a multi-character round you armed by hand. When a character is somewhere with no summoning bell at all (a Grand Company barracks, say), AutoRetainer teleports it to its Free Company house - or its private house if it has no Free Company house - for about 250 Gil per teleport, walks in, and goes on into the Company Workshop if there is no bell in reach inside; then this plugin opens the bell as usual (a workshop bell that is out of reach needs the option above). Never an apartment or an inn. Needs Lifestream. A character with no house, in a duty, on another world, with under 1,000 Gil, or that is not inside within 10 minutes is skipped as before. Off: such a character is skipped, as before.".Loc()
                 : "Turn on \"Relist across characters together with AutoRetainer's multi mode\" first.".Loc();
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                WrappedTooltip(homeHelp);
-            HelpMarker(homeHelp);
+                WrappedTooltip(homeLabel, homeHelp);
+            HelpMarker(homeLabel, homeHelp);
 
             DrawMultiCharSkipStable(tourOn);
 

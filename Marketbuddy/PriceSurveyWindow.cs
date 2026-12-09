@@ -9,6 +9,7 @@ using Dalamud.Interface.Colors;
 using Dalamud.Interface.Utility.Raii;
 using Lumina.Excel.Sheets;
 using Marketbuddy.Common;
+using TcUiKit;
 using static Marketbuddy.Common.Dalamud;
 using static Marketbuddy.Common.ImGuiEx;
 
@@ -472,17 +473,13 @@ namespace Marketbuddy
         /// </summary>
         internal static bool TooltipHovered() => ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled);
 
-        /// <summary>長說明放 tooltip，不占列上版面。</summary>
+        /// <summary>長說明放 tooltip，不占列上版面（TC UI kit 外觀：全亮、35 個字高換行）。</summary>
         internal static void Tooltip(string text)
         {
             // 接在停用控制項後面的說明多半正是「為什麼不能按」，不帶這個旗標就永遠畫不出來。
             if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 return;
-            ImGui.BeginTooltip();
-            ImGui.PushTextWrapPos(ImGui.GetFontSize() * 30f);
-            ImGui.TextUnformatted(text);
-            ImGui.PopTextWrapPos();
-            ImGui.EndTooltip();
+            TcUi.Tooltip(text);
         }
 
         /// <summary>
