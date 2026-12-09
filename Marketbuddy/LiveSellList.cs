@@ -10,6 +10,7 @@ using FFXIVClientStructs.FFXIV.Client.Game;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using Lumina.Excel.Sheets;
 using Marketbuddy.Common;
+using TcUiKit;
 using static Marketbuddy.Common.Dalamud;
 
 namespace Marketbuddy
@@ -1066,8 +1067,7 @@ namespace Marketbuddy
             if (!ImGui.IsItemHovered())
                 return;
 
-            ImGui.PushStyleVar(ImGuiStyleVar.Alpha, 1f);
-            ImGui.BeginTooltip();
+            using var tip = TcUi.BeginTooltip();
             ImGui.TextUnformatted("Of the latest ?? sale(s) of this quality on your world (last 7 days), ?? took ?? at a time."
                 .Loc(buys.Sales, buys.ModeSales, buys.Mode.ToString("N0")));
             var barWidth = ImGuiEx.FontPx(140f);
@@ -1090,8 +1090,6 @@ namespace Marketbuddy
             }
 
             ImGui.TextUnformatted(WatchFreshness(row));
-            ImGui.EndTooltip();
-            ImGui.PopStyleVar();
         }
 
         /// <summary>分布提示最多列幾種件數，其餘併成一行。</summary>
@@ -1517,12 +1515,11 @@ namespace Marketbuddy
                 ShowTooltip(text);
         }
 
-        /// <summary>滑鼠提示一律全亮：淡色的列（看盤資料太舊）裡的說明也要讀得清楚。</summary>
-        private static void ShowTooltip(string text)
-        {
-            ImGui.PushStyleVar(ImGuiStyleVar.Alpha, 1f);
-            ImGui.SetTooltip(text);
-            ImGui.PopStyleVar();
-        }
+        /// <summary>
+        /// 滑鼠提示（TC UI kit）：全亮（淡色的列裡也讀得清楚）、依字級換行。
+        /// 契約：每個呼叫點只判自己那一個元件的 hover，面板裡沒有跨欄或重疊的元件，
+        /// 所以同一幀只會有一處呼叫（kit 是接在既有提示後面，不像 SetTooltip 會蓋掉前一段）。
+        /// </summary>
+        private static void ShowTooltip(string text) => TcUi.Tooltip(text);
     }
 }

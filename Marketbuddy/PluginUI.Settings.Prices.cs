@@ -138,10 +138,10 @@ namespace Marketbuddy
 
             if (!guardOn) PopStyleDisabled();
             if (!pasteOn) PopStyleDisabled();
-            HelpMarker(
-                "A price left on the clipboard can belong to a different item. Before confirming a pasted price, it is compared with the cheapest listing of the same quality that this computer has received for the item in the last ?? minutes (your own and other sellers' listings; nothing is looked up for this). If it is more than this many times above or below that price, if there is no such listing, or if the item cannot be told from its name, the price is filled in but not confirmed: the sell window stays open and the chat says why. Default 2x: in the minutes between copying and pasting, the cheapest listing rarely halves or doubles, while a price copied from another item usually differs by more than that. Allowed range ??-??."
-                    .Loc(CtrlPasteGuard.ReferenceMaxAgeSeconds / 60, CtrlPasteGuard.MinRatio.ToString("0.0"),
-                        CtrlPasteGuard.MaxRatio.ToString("0")));
+            HelpMarker(DrawText.Loc(
+                "A price left on the clipboard can belong to a different item. Before confirming a pasted price, it is compared with the cheapest listing of the same quality that this computer has received for the item in the last ?? minutes (your own and other sellers' listings; nothing is looked up for this). If it is more than this many times above or below that price, if there is no such listing, or if the item cannot be told from its name, the price is filled in but not confirmed: the sell window stays open and the chat says why. Default 2x: in the minutes between copying and pasting, the cheapest listing rarely halves or doubles, while a price copied from another item usually differs by more than that. Allowed range ??-??.",
+                (minutes: CtrlPasteGuard.ReferenceMaxAgeSeconds / 60, CtrlPasteGuard.MinRatio, CtrlPasteGuard.MaxRatio),
+                static (t, v) => t.Loc(v.minutes, v.MinRatio.ToString("0.0"), v.MaxRatio.ToString("0"))));
         }
 
         /// <summary>

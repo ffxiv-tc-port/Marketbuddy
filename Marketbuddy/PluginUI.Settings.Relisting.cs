@@ -177,9 +177,9 @@ namespace Marketbuddy
                     ref conf.RelistSkipOwnSalePrice))
                 conf.Save();
             FullLabelTip("Don't follow a lower last sale that is one of your own prices".Loc());
-            HelpMarker("Don't follow a lower last sale that is one of your own prices".Loc(),
-                "Off by default. When the most recent sale is lower than the cheapest listing on your world, the item is normally priced at that sale. Often that sale is just one of your own retainers' listings being bought, and following it keeps dragging your price back down to your own earlier price. With this on, a sale at exactly a price your retainers have up now, or had up in the last ?? days (same item and quality), is not followed: the item is priced from the cheapest listing instead, and the chat line and the log say so. When nobody else is listing the item the sale is still used. It can misjudge: if someone else listed at exactly the same price (for example by copying yours) and that sold, it is treated as yours too and not followed that time. Your prices come from the retainer sell lists Marketbuddy has already seen (\"Record what disappears from your retainers' listings\"); nothing new is saved for this."
-                    .Loc(OwnPriceIndex.WindowDays));
+            HelpMarker("Don't follow a lower last sale that is one of your own prices".Loc(), DrawText.Loc(
+                "Off by default. When the most recent sale is lower than the cheapest listing on your world, the item is normally priced at that sale. Often that sale is just one of your own retainers' listings being bought, and following it keeps dragging your price back down to your own earlier price. With this on, a sale at exactly a price your retainers have up now, or had up in the last ?? days (same item and quality), is not followed: the item is priced from the cheapest listing instead, and the chat line and the log say so. When nobody else is listing the item the sale is still used. It can misjudge: if someone else listed at exactly the same price (for example by copying yours) and that sold, it is treated as yours too and not followed that time. Your prices come from the retainer sell lists Marketbuddy has already seen (\"Record what disappears from your retainers' listings\"); nothing new is saved for this.",
+                OwnPriceIndex.WindowDays));
             if (conf.RelistSkipOwnSalePrice)
                 DrawOwnSalePriceStatus();
             if (!lastSoldOn) PopStyleDisabled();
@@ -233,10 +233,10 @@ namespace Marketbuddy
             }
 
             FullLabelTip("Treat every character's retainers as your own".Loc());
-            var (otherTotal, fromSellLists, fromAutoRetainer) = OwnRetainers.OtherCounts;
-            HelpMarker("Treat every character's retainers as your own".Loc(),
-                "On by default. Your alts' listings are not undercut: when the cheapest listing belongs to any of your retainers, the slot is left alone (a quick-listed item matches it), just as it already was for the character you are on. Retainers are known from every sell list Marketbuddy has seen and from AutoRetainer's character data; with neither available only the current character counts. Known right now: ?? other retainer(s) (?? from sell lists, ?? from AutoRetainer)."
-                    .Loc(CountOrUnknown(otherTotal), CountOrUnknown(fromSellLists), CountOrUnknown(fromAutoRetainer)));
+            HelpMarker("Treat every character's retainers as your own".Loc(), DrawText.Loc(
+                "On by default. Your alts' listings are not undercut: when the cheapest listing belongs to any of your retainers, the slot is left alone (a quick-listed item matches it), just as it already was for the character you are on. Retainers are known from every sell list Marketbuddy has seen and from AutoRetainer's character data; with neither available only the current character counts. Known right now: ?? other retainer(s) (?? from sell lists, ?? from AutoRetainer).",
+                OwnRetainers.OtherCounts,
+                static (t, c) => t.Loc(CountOrUnknown(c.Total), CountOrUnknown(c.FromSellLists), CountOrUnknown(c.FromAutoRetainer))));
 
             ImGui.Spacing();
             var cacheRowX = ImGui.GetCursorPosX();
@@ -350,9 +350,9 @@ namespace Marketbuddy
                     ref conf.AnomalyGuardUseSaleHistory))
                 conf.Save();
             FullLabelTip("Judge by the recent sale median when there is one (both directions)".Loc());
-            HelpMarker("Judge by the recent sale median when there is one (both directions)".Loc(),
-                "On by default. The yardstick is the consensus of the latest sales of the item on your data centre (how many and how far back is set below): the median of those sales after odd one-off prices - the multiplier above (or more) away from the first median - are left out, and only when at least ?? sales are left. The cheapest listing and the last sale are both compared against it instead of against the next seller. A price that is the multiplier above (or more) away from it in either direction - typically somebody moving gil between their own characters with a silly price - is ignored, unless something else seen right now backs it up (another seller or the last sale in the same range), which is what a real market move looks like. If that leaves nothing to price by, the slot is left alone as above (a new listing can use the fallback below instead). Items without enough sales are judged the old way, except that a next seller far above the consensus or above the ordinary listings on other worlds is treated as an odd one-off listing and not used as the yardstick. The gil threshold above only applies to the next-seller test. Needs \"Also price from the most recent sale, and use whichever is lower\" on, because that is where the sales come from."
-                    .Loc(PriceConsensus.MinEntries));
+            HelpMarker("Judge by the recent sale median when there is one (both directions)".Loc(), DrawText.Loc(
+                "On by default. The yardstick is the consensus of the latest sales of the item on your data centre (how many and how far back is set below): the median of those sales after odd one-off prices - the multiplier above (or more) away from the first median - are left out, and only when at least ?? sales are left. The cheapest listing and the last sale are both compared against it instead of against the next seller. A price that is the multiplier above (or more) away from it in either direction - typically somebody moving gil between their own characters with a silly price - is ignored, unless something else seen right now backs it up (another seller or the last sale in the same range), which is what a real market move looks like. If that leaves nothing to price by, the slot is left alone as above (a new listing can use the fallback below instead). Items without enough sales are judged the old way, except that a next seller far above the consensus or above the ordinary listings on other worlds is treated as an odd one-off listing and not used as the yardstick. The gil threshold above only applies to the next-seller test. Needs \"Also price from the most recent sale, and use whichever is lower\" on, because that is where the sales come from.",
+                PriceConsensus.MinEntries));
             if (conf.AnomalyGuardUseSaleHistory)
             {
                 DrawNestIndicator(2);
@@ -405,9 +405,9 @@ namespace Marketbuddy
                     ref conf.NewListingFallbackEnabled))
                 conf.Save();
             FullLabelTip("When listing something new that nobody else is selling, price it from recent sales or other worlds".Loc());
-            HelpMarker("When listing something new that nobody else is selling, price it from recent sales or other worlds".Loc(),
-                "On by default. Only for putting new things on the board: batch listing (including the all-retainers top-up and the tidy round) and a quick-listed slot still parked at the price cap. When nobody else is listing the item on your own world and the last sale is missing or older than your limit, the price is the consensus of the latest sales on your data centre (see below), rounded down to 100 gil; with fewer than ?? usable sales it is the cheapest ordinary listing on another world of your data centre (Universalis plus your own cross-world survey, inside the same number of days, with your undercut applied). When the only reference price was set aside as an odd one-off (mistyped or moving gil) and there is a consensus price, the consensus is used instead of skipping the item. Everything else still applies afterwards: your minimum price, the NPC vendor check and the recently-delisted skip. Listings that already have a price are never touched by this - relisting them works as before - and once listed, the survey and relisting pick them up like anything else. Needs \"Also price from the most recent sale, and use whichever is lower\" on."
-                    .Loc(PriceConsensus.MinEntries));
+            HelpMarker("When listing something new that nobody else is selling, price it from recent sales or other worlds".Loc(), DrawText.Loc(
+                "On by default. Only for putting new things on the board: batch listing (including the all-retainers top-up and the tidy round) and a quick-listed slot still parked at the price cap. When nobody else is listing the item on your own world and the last sale is missing or older than your limit, the price is the consensus of the latest sales on your data centre (see below), rounded down to 100 gil; with fewer than ?? usable sales it is the cheapest ordinary listing on another world of your data centre (Universalis plus your own cross-world survey, inside the same number of days, with your undercut applied). When the only reference price was set aside as an odd one-off (mistyped or moving gil) and there is a consensus price, the consensus is used instead of skipping the item. Everything else still applies afterwards: your minimum price, the NPC vendor check and the recently-delisted skip. Listings that already have a price are never touched by this - relisting them works as before - and once listed, the survey and relisting pick them up like anything else. Needs \"Also price from the most recent sale, and use whichever is lower\" on.",
+                PriceConsensus.MinEntries));
 
             DrawNestIndicator(1);
             var entriesRowX = ImGui.GetCursorPosX();
@@ -624,8 +624,9 @@ namespace Marketbuddy
 
             if (!tourOn) ImGui.EndDisabled();
             var help = tourOn
-                ? "Off by default. Only in a multi-character round: a listing whose price the last relists in a row (this number, same retainer, item and quality) all found already right, and that is still listed at that price, is not looked up this round - each one saves about 2 seconds of market search. Once its last real check is more than ?? hours old it is always checked again, so with one round a day it is skipped at most every other day. Only checks made while this is on are counted, so the first rounds after turning it on skip nothing. Relisting by hand and \"Relist all retainers\" still check everything. Why 3 by default, from this plugin's own logs (Nov 15 - Dec 6): of listings that needed no new price 3 times in a row, about 68% still needed none at the next check; the rest stay at the old price until the next check (typically about 20% above the new lowest). 4 in a row: 74%, 5: 79% - higher is safer but skips fewer. Allowed range ??-??."
-                    .Loc((int)StableListingBook.RecheckAfter.TotalHours, StableListingBook.MinRuns, StableListingBook.MaxRuns)
+                ? DrawText.Loc("Off by default. Only in a multi-character round: a listing whose price the last relists in a row (this number, same retainer, item and quality) all found already right, and that is still listed at that price, is not looked up this round - each one saves about 2 seconds of market search. Once its last real check is more than ?? hours old it is always checked again, so with one round a day it is skipped at most every other day. Only checks made while this is on are counted, so the first rounds after turning it on skip nothing. Relisting by hand and \"Relist all retainers\" still check everything. Why 3 by default, from this plugin's own logs (Nov 15 - Dec 6): of listings that needed no new price 3 times in a row, about 68% still needed none at the next check; the rest stay at the old price until the next check (typically about 20% above the new lowest). 4 in a row: 74%, 5: 79% - higher is safer but skips fewer. Allowed range ??-??.",
+                    ((int)StableListingBook.RecheckAfter.TotalHours, StableListingBook.MinRuns, StableListingBook.MaxRuns),
+                    static (t, v) => t.Loc(v.Item1, v.MinRuns, v.MaxRuns))
                 : "Turn on \"Relist across characters together with AutoRetainer's multi mode\" first.".Loc();
             if (ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
                 WrappedTooltip(help);
