@@ -28,6 +28,7 @@ namespace Marketbuddy
     /// <summary>一格有東西的背包／兵裝庫格子。</summary>
     /// <param name="Detail">魔晶石、精煉度、耐久、製作者、染色、投影的指紋；堆疊類道具恆為同一個值。</param>
     /// <param name="NeedsConfirmation">賣給商店時遊戲會跳確認框（鑲有魔晶石、精煉度滿）。</param>
+    /// <param name="MarketRefusal">遊戲會拒絕把這一格拿去市場出售的原因（見 <see cref="MarketRefusalRules"/>）。</param>
     internal readonly record struct VendorSellSlot(
         uint Container,
         short Slot,
@@ -35,7 +36,49 @@ namespace Marketbuddy
         int Quantity,
         ulong Detail,
         bool Armory,
-        bool NeedsConfirmation);
+        bool NeedsConfirmation,
+        MarketRefusal MarketRefusal = MarketRefusal.None);
+
+    /// <summary>遊戲在「到市場出售」時不開上架視窗的原因；格子本身的三種由 <see cref="MarketRefusalRules.OfSlot"/> 判。</summary>
+    [Flags]
+    internal enum MarketRefusal : byte
+    {
+        None = 0,
+
+        /// <summary>有投影（GlamourId≠0）；遊戲訊息「投影後的裝備無法到市場上出售」。</summary>
+        Glamoured = 1,
+
+        /// <summary>精煉度（收藏品是收藏價值）不是 0。</summary>
+        Spiritbond = 2,
+
+        /// <summary>耐久度不滿 100%。</summary>
+        Damaged = 4,
+
+        /// <summary>珍稀道具，而這名僱員的物品欄、裝備或出售列表已經有一件。只在上架前當場判。</summary>
+        UniqueHeld = 8,
+    }
+
+    /// <summary>
+    /// 契約：與遊戲「到市場出售」的檢查同一套條件（台服 7.3 執行檔離線讀出，玩家背包與僱員物品欄都適用）。
+    /// 道具表層級的（不可交易、不能上市場、收藏品）不在這裡，由 <c>BatchListRules.IsListable</c> 判。
+    /// </summary>
+    internal static class MarketRefusalRules
+    {
+        /// <summary>耐久度滿值（100%）；沒有耐久度的道具也是這個值。</summary>
+        internal const ushort FullCondition = 30000;
+
+        internal static MarketRefusal OfSlot(ushort spiritbondOrCollectability, ushort condition, uint glamourId)
+        {
+            var r = MarketRefusal.None;
+            if (glamourId != 0)
+                r |= MarketRefusal.Glamoured;
+            if (spiritbondOrCollectability != 0)
+                r |= MarketRefusal.Spiritbond;
+            if (condition < FullCondition)
+                r |= MarketRefusal.Damaged;
+            return r;
+        }
+    }
 
     /// <summary>某一刻的背包內容：只存有東西的格子，另記哪些容器當時讀得到。</summary>
     internal sealed class VendorSellSnapshot

@@ -1331,7 +1331,8 @@ namespace Marketbuddy
             var collectable = (item->Flags & InventoryItem.ItemFlags.Collectable) != 0;
             var needsConfirmation = hasMateria || (!collectable && item->SpiritbondOrCollectability >= 10000);
             return new VendorSellSlot((uint)type, index, new VendorSellKey(itemId, hq), item->Quantity, detail,
-                armory, needsConfirmation);
+                armory, needsConfirmation,
+                MarketRefusalRules.OfSlot(item->SpiritbondOrCollectability, item->Condition, item->GlamourId));
         }
 
         /// <summary>僱員物品欄視窗（大／一般）的 addon id（右鍵選單的父視窗）；當幀沒開回 0。</summary>

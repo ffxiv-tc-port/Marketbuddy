@@ -25,6 +25,8 @@ internal static class Program
         ClampsToCap();
         RefusalStreak();
         Listable();
+        SlotRefusal();
+        RefusedMemory();
         Exclusions();
         ExclusionGatesReplenish();
         TooltipCap();
@@ -285,6 +287,37 @@ internal static class Program
 
     // 改前的快速上架：先掛上限價、再交給引擎；這一步本身不看門檻、查不到價也照掛。
     private static PriceProbeOutcome LegacyQuickList(long decision) => PriceProbeOutcome.List;
+
+    // 與遊戲「到市場出售」的檢查同一套：投影、精煉度、耐久度各自擋。舊規則只看道具表（負對照：照樣列進候選）。
+    private static void SlotRefusal()
+    {
+        Check("全新道具：不擋", MarketRefusalRules.OfSlot(0, 30000, 0) == MarketRefusal.None, "");
+        Check("投影過：擋", MarketRefusalRules.OfSlot(0, 30000, 12345) == MarketRefusal.Glamoured, "");
+        Check("精煉度 1：擋", MarketRefusalRules.OfSlot(1, 30000, 0) == MarketRefusal.Spiritbond, "");
+        Check("耐久 29999：擋", MarketRefusalRules.OfSlot(0, 29999, 0) == MarketRefusal.Damaged, "");
+        Check("耐久超過 100%（不該有）：不擋", MarketRefusalRules.OfSlot(0, 30001, 0) == MarketRefusal.None, "");
+        var all = MarketRefusalRules.OfSlot(500, 100, 7);
+        Check("三種同時：旗標都在", all == (MarketRefusal.Glamoured | MarketRefusal.Spiritbond | MarketRefusal.Damaged), $"r={all}");
+        Check("投影過的裝備：舊規則照樣列進候選（負對照）", BatchListRules.IsListable(false, 44, false, false), "");
+        var slot = new VendorSellSlot(1, 2, new VendorSellKey(42499, true), 1, 99, false, false);
+        Check("沒給原因的格子預設不擋", slot.MarketRefusal == MarketRefusal.None, "");
+    }
+
+    // 這次遊戲期間被拒過的格子：角色＋道具＋指紋；換格子仍認得，換角色、換指紋不算。
+    private static void RefusedMemory()
+    {
+        var m = new RefusedSlotMemory();
+        var a = new VendorSellSlot(1, 26, new VendorSellKey(42499, true), 1, 777, false, false);
+        Check("第一次記下回 true", m.Note(10, a), "");
+        Check("第二次記下回 false", !m.Note(10, a), "");
+        Check("同角色同指紋：認得", m.Contains(10, a), "");
+        Check("換到別的格子：仍認得", m.Contains(10, a with { Container = 2, Slot = 3 }), "");
+        Check("別的角色：不認得", !m.Contains(11, a), "");
+        Check("指紋不同（例：投影拿掉）：不認得", !m.Contains(10, a with { Detail = 778 }), "");
+        Check("NQ 同 id：不認得", !m.Contains(10, a with { Key = new VendorSellKey(42499, false) }), "");
+        Check("提示只講一次", m.TryAnnounce(10, a) && !m.TryAnnounce(10, a), "");
+        Check("計數", m.Count == 1, $"n={m.Count}");
+    }
 
     private static void Check(string name, bool ok, string detail)
     {

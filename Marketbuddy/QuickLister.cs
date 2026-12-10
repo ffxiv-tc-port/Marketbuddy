@@ -510,6 +510,18 @@ namespace Marketbuddy
                 return;
             }
 
+            // 遊戲會拒絕的不選：選了也只會等到逾時。選單留給使用者。
+            var refusal = MarketRefusalRules.OfSlot(item->SpiritbondOrCollectability, item->Condition, item->GlamourId);
+            if (refusal != MarketRefusal.None)
+            {
+                var refusedName = ResolveItemName(item, out _);
+                var why = BatchLister.RefusalText(refusal, false);
+                ChatGui.Print("[Marketbuddy] ??: the game won't let it go up for sale (??) - not quick-listed".Loc(refusedName, why));
+                WriteDiag("遊戲不讓上架", item->ItemId, refusedName,
+                    $"原因={refusal}（精煉度={item->SpiritbondOrCollectability} 耐久={item->Condition} 投影ID={item->GlamourId}），沒有選出售");
+                return;
+            }
+
             // 再選出售會把正在等確認的那扇上架視窗換掉：這一件不做、立刻講，正在等的那件不丟。
             if (deferredConfirm is { } waiting)
             {

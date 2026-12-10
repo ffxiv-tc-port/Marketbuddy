@@ -206,6 +206,7 @@ namespace Marketbuddy
                 Grey(lister.CandidateWindowOpen
                     ? "Nothing here can be put up for sale".Loc()
                     : "Open your inventory or the retainer's inventory".Loc());
+                DrawRefusedNote(lister.RefusedStacks, sameLine: false);
                 ImGui.TreePop();
                 return;
             }
@@ -258,6 +259,7 @@ namespace Marketbuddy
             ImGui.SameLine();
             if (ImGui.SmallButton(DrawText.Concat("Untick all".Loc(), "##mbbatchlistclear")))
                 lister.ClearTicks();
+            DrawRefusedNote(lister.RefusedStacks, sameLine: true);
             if (excludedInList == 0)
                 return;
             ImGui.SameLine();
@@ -397,6 +399,23 @@ namespace Marketbuddy
             ImGui.PushStyleColor(ImGuiCol.Text, ImGuiColors.DalamudGrey);
             ImGui.TextUnformatted(text);
             ImGui.PopStyleColor();
+        }
+
+        /// <summary>「遊戲不讓上架 N 件」一行，滑過列出哪幾件與原因；沒有就不畫。</summary>
+        internal static void DrawRefusedNote(IReadOnlyList<BatchLister.RefusedStack> refused, bool sameLine)
+        {
+            if (refused.Count == 0)
+                return;
+            if (sameLine)
+                ImGui.SameLine();
+            Grey(DrawText.Loc("The game won't list ?? item(s)", refused.Count));
+            if (!ImGui.IsItemHovered())
+                return;
+            var lines = new string[refused.Count];
+            for (var i = 0; i < refused.Count; i++)
+                lines[i] = "??: ??".Loc(refused[i].Name, refused[i].Reason);
+            ImGui.SetTooltip("The game refuses to put these up for sale, so they are left out of ticking and listing:".Loc() + "\n" +
+                             string.Join("\n", lines));
         }
     }
 }

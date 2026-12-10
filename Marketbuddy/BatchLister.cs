@@ -5,6 +5,7 @@ using Dalamud.Game.ClientState.Keys;
 using Dalamud.Game.Text;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game;
+using FFXIVClientStructs.FFXIV.Client.UI.Misc;
 using Lumina.Excel.Sheets;
 using Marketbuddy.Common;
 using static Marketbuddy.Common.Dalamud;
@@ -99,6 +100,9 @@ namespace Marketbuddy
             public bool RecentlyBelow { get; init; }
         }
 
+        /// <summary>遊戲不讓上架、所以不列進 <see cref="Candidates"/> 的一格。</summary>
+        internal readonly record struct RefusedStack(VendorSellSlot Slot, string Name, string Reason);
+
         private enum Phase
         {
             Probe,
@@ -149,6 +153,7 @@ namespace Marketbuddy
         private DateTime nextBagRefreshUtc = DateTime.MinValue;
         private readonly CraftListReader craftLists = new();
         private bool craftListFailureLogged;
+        private readonly RefusedSlotMemory refusedSlots = new();
 
         private Configuration conf => Configuration.GetOrLoad();
 
@@ -199,6 +204,12 @@ namespace Marketbuddy
 
         /// <summary>僱員選單旁「檢視勾選」用的玩家背包道具；沒人在看時不重算。</summary>
         public IReadOnlyList<Candidate> BagCandidates { get; private set; } = Array.Empty<Candidate>();
+
+        /// <summary>與 <see cref="Candidates"/> 同一次讀到、遊戲不讓上架的格子。</summary>
+        public IReadOnlyList<RefusedStack> RefusedStacks { get; private set; } = Array.Empty<RefusedStack>();
+
+        /// <summary>與 <see cref="BagCandidates"/> 同一次讀到、遊戲不讓上架的格子。</summary>
+        public IReadOnlyList<RefusedStack> BagRefusedStacks { get; private set; } = Array.Empty<RefusedStack>();
 
         public BatchListSource CandidateSource { get; private set; }
 
@@ -465,7 +476,9 @@ namespace Marketbuddy
             nextBagRefreshUtc = now.AddMilliseconds(CandidateRefreshMs);
             SyncPlayerCharacter();
             var craftState = RefreshCraftLists();
-            BagCandidates = BuildCandidates(PlayerBagTypes, craftLists.Ids, withEstimate: true);
+            var refused = new List<RefusedStack>();
+            BagCandidates = BuildCandidates(PlayerBagTypes, craftLists.Ids, withEstimate: true, refused);
+            BagRefusedStacks = refused;
             MaybePreTick(BagCandidates, craftState);
         }
 
@@ -544,7 +557,7 @@ namespace Marketbuddy
                 return LegBagPrep.NotReady;
             }
 
-            var candidates = BuildCandidates(PlayerBagTypes, craftLists.Ids, withEstimate: true);
+            var candidates = BuildCandidates(PlayerBagTypes, craftLists.Ids, withEstimate: true, new List<RefusedStack>());
             MaybePreTick(candidates, craftState);
             var optedOut = playerTicks.OptedOut(PlayerState.ContentId);
             var parts = new List<string>();
@@ -589,18 +602,25 @@ namespace Marketbuddy
             CandidateWindowOpen = retainerOwner != 0 || VendorSeller.GetInventoryAddonId() != 0;
 
             var craftState = RefreshCraftLists();
+            var refused = new List<RefusedStack>();
             Candidates = BuildCandidates(CandidateSource == BatchListSource.RetainerBags ? RetainerBagTypes : PlayerBagTypes,
-                craftLists.Ids, withEstimate: true);
+                craftLists.Ids, withEstimate: true, refused);
+            RefusedStacks = refused;
             if (CandidateSource == BatchListSource.PlayerBags)
                 MaybePreTick(Candidates, craftState);
         }
 
-        private List<Candidate> BuildCandidates(InventoryType[] types, HashSet<uint> protectedItems, bool withEstimate)
+        /// <param name="refusedOut">非 null 時收下遊戲不讓上架、因而不列進候選的格子。</param>
+        private List<Candidate> BuildCandidates(InventoryType[] types, HashSet<uint> protectedItems, bool withEstimate,
+            List<RefusedStack>? refusedOut = null)
         {
             readLoaded.Clear();
             readSlots.Clear();
             VendorSeller.CaptureContainers(types, readLoaded, readSlots);
 
+            var contentId = PlayerState.ContentId;
+            var playerBags = types == PlayerBagTypes;
+            List<RefusedStack>? announce = null;
             var sheet = DataManager.GetExcelSheet<Item>();
             var byKey = new Dictionary<VendorSellKey, List<VendorSellSlot>>();
             var order = new List<VendorSellKey>();
@@ -629,6 +649,13 @@ namespace Marketbuddy
                 if (key.Hq)
                     name += $" {(char)SeIconChar.HighQuality}";
                 var slots = byKey[key];
+                if (HasRefused(slots, contentId))
+                {
+                    slots = SplitRefused(slots, contentId, name, playerBags, refusedOut, ref announce);
+                    if (slots.Count == 0)
+                        continue;
+                }
+
                 var qty = 0;
                 foreach (var s in slots)
                     qty += s.Quantity;
@@ -641,7 +668,90 @@ namespace Marketbuddy
                 });
             }
 
+            if (announce != null)
+                AnnounceRefused(announce);
             return result;
+        }
+
+        private bool IsRefused(in VendorSellSlot s, ulong contentId)
+            => s.MarketRefusal != MarketRefusal.None || refusedSlots.Contains(contentId, s);
+
+        private bool HasRefused(List<VendorSellSlot> slots, ulong contentId)
+        {
+            foreach (var s in slots)
+            {
+                if (IsRefused(s, contentId))
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>回傳能上架的那幾格；不讓上架的收進 <paramref name="refusedOut"/>，本來會被挑去上架的再排進提示。</summary>
+        private List<VendorSellSlot> SplitRefused(List<VendorSellSlot> slots, ulong contentId, string name, bool playerBags,
+            List<RefusedStack>? refusedOut, ref List<RefusedStack>? announce)
+        {
+            var ok = new List<VendorSellSlot>(slots.Count);
+            foreach (var s in slots)
+            {
+                if (!IsRefused(s, contentId))
+                {
+                    ok.Add(s);
+                    continue;
+                }
+
+                var entry = new RefusedStack(s, name, RefusalText(s.MarketRefusal, refusedSlots.Contains(contentId, s)));
+                refusedOut?.Add(entry);
+                if (MightList(s.Key, playerBags) && refusedSlots.TryAnnounce(contentId, s))
+                    (announce ??= new List<RefusedStack>()).Add(entry);
+            }
+
+            return ok;
+        }
+
+        /// <summary>這種道具會不會被挑去上架（勾著、預先勾選會勾到、或在這名僱員的補上架清單上）。</summary>
+        private bool MightList(VendorSellKey key, bool playerBags)
+        {
+            if (BatchListExclusions.IsExcluded(key.ItemId))
+                return false;
+            if (!playerBags)
+                return IsReplenishPick(BatchReprice.ActiveRetainerId(), key);
+            return conf.BatchListPreTick || (playerTicks.ContentId == PlayerState.ContentId && playerTicks.Contains(key));
+        }
+
+        private const int MaxRefusedNamesInChat = 8;
+
+        private static void AnnounceRefused(List<RefusedStack> list)
+        {
+            var names = new List<string>();
+            foreach (var r in list)
+            {
+                if (names.Count < MaxRefusedNamesInChat)
+                    names.Add("?? (??)".Loc(r.Name, r.Reason));
+                Log.Information($"[BatchList] 遊戲不讓上架、不挑去上架：{(InventoryType)r.Slot.Container}#{r.Slot.Slot} {r.Name}(#{r.Slot.Key.ItemId}) " +
+                                $"原因={r.Slot.MarketRefusal}（{r.Reason}）");
+            }
+
+            var text = string.Join("、", names);
+            if (list.Count > names.Count)
+                text += " " + "(+?? more)".Loc(list.Count - names.Count);
+            ChatGui.Print("[Marketbuddy] The game won't let these go up for sale, so they are not ticked or listed: ??".Loc(text));
+        }
+
+        internal static string RefusalText(MarketRefusal refusal, bool refusedThisSession)
+        {
+            var parts = new List<string>(4);
+            if ((refusal & MarketRefusal.Glamoured) != 0)
+                parts.Add("it has a glamour".Loc());
+            if ((refusal & MarketRefusal.Spiritbond) != 0)
+                parts.Add("its spiritbond is not 0%".Loc());
+            if ((refusal & MarketRefusal.Damaged) != 0)
+                parts.Add("its durability is below 100%".Loc());
+            if ((refusal & MarketRefusal.UniqueHeld) != 0)
+                parts.Add("it is unique and this retainer already has one".Loc());
+            if (parts.Count == 0 && refusedThisSession)
+                parts.Add("the game did not open the sale window for it earlier this session".Loc());
+            return string.Join("、", parts);
         }
 
         /// <summary>只讀被動收下的市場快取，不送查詢；查不到回 -1（面板畫 ?）。</summary>
@@ -780,6 +890,10 @@ namespace Marketbuddy
             var removed = BatchListRules.RemoveExcluded(filtered, conf.BatchListExcludedItems, static p => p.Slot.Key.ItemId);
             if (removed > 0)
                 Log.Information($"[BatchList] 不自動上架清單擋下 {removed} 疊（{(forTour ? "全僱員補上架" : "使用者按鈕")}）");
+            var contentId = PlayerState.ContentId;
+            var refused = filtered.RemoveAll(p => IsRefused(p.Slot, contentId));
+            if (refused > 0)
+                Log.Information($"[BatchList] 遊戲不讓上架的擋下 {refused} 疊（{(forTour ? "全僱員補上架" : "使用者按鈕")}）");
 
             if (filtered.Count == 0)
             {
@@ -989,6 +1103,18 @@ namespace Marketbuddy
             if (!SourceStillMatches(job, out var why))
             {
                 Skip(job, why);
+                return;
+            }
+
+            // 遊戲會拒絕的不送：不查價、不算進「連續被拒就停」。
+            var refusal = job.Pick.Slot.MarketRefusal;
+            if (Source == BatchListSource.PlayerBags && RetainerHoldsUnique(job.Pick.Slot.Key.ItemId))
+                refusal |= MarketRefusal.UniqueHeld;
+            if (refusal != MarketRefusal.None || refusedSlots.Contains(runContentId, job.Pick.Slot))
+            {
+                var text = RefusalText(refusal, refusedSlots.Contains(runContentId, job.Pick.Slot));
+                Log.Information($"[BatchList] 遊戲不讓上架、不送：{Describe(job)} 原因={refusal}（{text}）");
+                Skip(job, "the game won't let it go up for sale (??)".Loc(text));
                 return;
             }
 
@@ -1245,6 +1371,16 @@ namespace Marketbuddy
                     SetPhase(job, Phase.VerifyPrice, now);
                     return;
                 case BatchListingState.WindowNotOpened:
+                    LogRefusedSlotDetail(job);
+                    if (!refusedSlots.Note(runContentId, job.Pick.Slot))
+                    {
+                        Skip(job, "the game did not open the sale window for it".Loc());
+                        return;
+                    }
+
+                    refusedSlots.TryAnnounce(runContentId, job.Pick.Slot);
+                    ChatGui.Print("[Marketbuddy] ??: the game did not open the sale window, so it won't be ticked or listed again until you restart the game"
+                        .Loc(job.Pick.Name));
                     if (BatchListRules.NoteWindowOutcome(ref refusalStreak, windowOpened: false))
                     {
                         Stop("the game refused ?? items in a row".Loc(BatchListRules.MaxConsecutiveRefusals),
@@ -1334,6 +1470,109 @@ namespace Marketbuddy
 
             Stop("this retainer's market is full".Loc(), BatchListEnd.MarketFull);
             return true;
+        }
+
+        private static readonly InventoryType[] UniqueCheckTypes =
+        [
+            InventoryType.RetainerPage1, InventoryType.RetainerPage2, InventoryType.RetainerPage3,
+            InventoryType.RetainerPage4, InventoryType.RetainerPage5, InventoryType.RetainerPage6,
+            InventoryType.RetainerPage7, InventoryType.RetainerEquippedItems, InventoryType.RetainerMarket,
+        ];
+
+        /// <summary>
+        /// 珍稀道具且這名僱員的物品欄、裝備或出售列表已有一件（遊戲對玩家背包來的會拒絕）。
+        /// 讀不到的容器略過（不猜成有）。當幀讀、不留指標。
+        /// </summary>
+        private static bool RetainerHoldsUnique(uint itemId)
+        {
+            var sheet = DataManager.GetExcelSheet<Item>();
+            if (sheet == null || !sheet.TryGetRow(itemId, out var row) || !row.IsUnique)
+                return false;
+            var inventoryManager = InventoryManager.Instance();
+            if (inventoryManager == null)
+                return false;
+            foreach (var type in UniqueCheckTypes)
+            {
+                var container = inventoryManager->GetInventoryContainer(type);
+                if (container == null || !container->IsLoaded || container->Items == null)
+                    continue;
+                for (var i = 0; i < container->Size; i++)
+                {
+                    var item = container->GetInventorySlot(i);
+                    if (item != null && !item->IsSymbolic && item->ItemId == itemId)
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>遊戲沒開上架視窗的那一格現在的樣子（要使用者回報的診斷，只在失敗當下寫一次）。</summary>
+        private void LogRefusedSlotDetail(Job job)
+        {
+            var p = job.Pick.Slot;
+            var inventoryManager = InventoryManager.Instance();
+            var container = inventoryManager == null ? null : inventoryManager->GetInventoryContainer((InventoryType)p.Container);
+            if (container == null || !container->IsLoaded || container->Items == null || p.Slot < 0 || p.Slot >= container->Size)
+            {
+                Log.Information($"[BatchList] 遊戲沒開上架視窗：{Describe(job)}，那一格讀不到");
+                return;
+            }
+
+            var item = container->GetInventorySlot(p.Slot);
+            if (item == null || item->IsSymbolic || item->ItemId != p.Key.ItemId)
+            {
+                Log.Information($"[BatchList] 遊戲沒開上架視窗：{Describe(job)}，那一格已經不是這件");
+                return;
+            }
+
+            var materia = 0;
+            for (var m = 0; m < item->Materia.Length; m++)
+            {
+                if (item->Materia[m] != 0)
+                    materia++;
+            }
+
+            var sheet = DataManager.GetExcelSheet<Item>();
+            var unique = sheet != null && sheet.TryGetRow(p.Key.ItemId, out var row) && row.IsUnique;
+            Log.Information(
+                $"[BatchList] 遊戲沒開上架視窗：{Describe(job)} 旗標=0x{(byte)item->Flags:X2} 精煉度={item->SpiritbondOrCollectability} " +
+                $"耐久={item->Condition} 魔晶石={materia} 投影ID={item->GlamourId} 染色={item->Stains[0]}/{item->Stains[1]} " +
+                $"珍稀={unique} 套裝登錄={GearsetUse(p.Key.ItemId)} 插件判定={p.MarketRefusal}");
+        }
+
+        /// <summary>這件道具登錄在幾個套裝裡；讀不到回「?」。</summary>
+        private static string GearsetUse(uint itemId)
+        {
+            RaptureGearsetModule* module;
+            try
+            {
+                module = RaptureGearsetModule.Instance();
+            }
+            catch (Exception e)
+            {
+                return $"?（{e.GetType().Name}）";
+            }
+
+            if (module == null)
+                return "?";
+            var sets = 0;
+            foreach (ref var entry in module->Entries)
+            {
+                if ((entry.Flags & RaptureGearsetModule.GearsetFlag.Exists) == 0)
+                    continue;
+                foreach (ref var gearsetItem in entry.Items)
+                {
+                    // 套裝裡的道具 id 帶優質的 +1,000,000。
+                    if (gearsetItem.ItemId % 1_000_000 == itemId)
+                    {
+                        sets++;
+                        break;
+                    }
+                }
+            }
+
+            return sets.ToString();
         }
 
         private bool SourceStillMatches(Job job, out string why)

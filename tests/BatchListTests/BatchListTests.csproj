@@ -14,5 +14,6 @@
         <Compile Include="../../Marketbuddy/MarketTax.cs" Link="MarketTax.cs" />
         <Compile Include="../../Marketbuddy/BelowThresholdMemory.cs" Link="BelowThresholdMemory.cs" />
         <Compile Include="../../Marketbuddy/VendorSellPlan.cs" Link="VendorSellPlan.cs" />
+        <Compile Include="../../Marketbuddy/RefusedSlotMemory.cs" Link="RefusedSlotMemory.cs" />
     </ItemGroup>
 </Project>

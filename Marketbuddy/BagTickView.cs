@@ -60,6 +60,7 @@ namespace Marketbuddy
                     "Only ticked items are listed, and only when you press \"List from your bags at retainers with free slots\". Items below your threshold go on the \"Sell to the shop\" list instead of being listed."
                         .Loc());
 
+            BatchListPanel.DrawRefusedNote(lister.BagRefusedStacks, sameLine: false);
             if (candidates.Count == 0)
             {
                 Grey("Nothing in your bags can be put up for sale".Loc());
