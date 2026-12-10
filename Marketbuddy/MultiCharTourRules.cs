@@ -65,6 +65,20 @@ namespace Marketbuddy
         /// <summary>這一角要不要先跑背包段。</summary>
         internal static bool HasBagStage(MultiCharTourMode mode) => mode == MultiCharTourMode.BagListThenRelist;
 
+        /// <summary>登出之後這麼久之內的中止算「被登出或斷線打斷」（登出會連帶關掉出售列表，中止原因看不出登出）。</summary>
+        internal static readonly System.TimeSpan LogoutAbortWindow = System.TimeSpan.FromSeconds(30);
+
+        /// <param name="lastLogoutUtc">本插件看到的最近一次登出；沒看過是 <see cref="System.DateTime.MinValue"/>。</param>
+        internal static bool AbortedByLogout(bool loggedIn, System.DateTime lastLogoutUtc, System.DateTime nowUtc)
+        {
+            if (!loggedIn)
+                return true;
+            if (lastLogoutUtc == System.DateTime.MinValue)
+                return false;
+            var since = nowUtc - lastLogoutUtc;
+            return since >= System.TimeSpan.Zero && since <= LogoutAbortWindow;
+        }
+
         /// <summary>
         /// AutoRetainer 接手期間這種巡迴准不准起跑。背包上架只准多角色巡迴自己這一角的背包段；
         /// 補上架與整理一輪一律不准；重掛與下架不在這裡擋（照舊）。

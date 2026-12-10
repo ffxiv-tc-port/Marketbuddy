@@ -41,6 +41,23 @@ internal sealed class MultiCharSkipLedger
         Version++;
     }
 
+    /// <summary>還沒輪到就停了的角色也記進清單（已記過的不覆蓋原因）；回新記了幾角。</summary>
+    public int RecordUnstarted(IEnumerable<ulong> cids, Func<ulong, string> nameOf, string reason)
+    {
+        var added = 0;
+        foreach (var cid in cids)
+        {
+            if (entries.FindIndex(e => e.Cid == cid) >= 0)
+                continue;
+            entries.Add(new Entry(cid, nameOf(cid), reason));
+            added++;
+        }
+
+        if (added > 0)
+            Version++;
+        return added;
+    }
+
     /// <summary>「只重跑這幾角」的目標；空清單回 null。</summary>
     public HashSet<ulong>? RerunTargets()
     {

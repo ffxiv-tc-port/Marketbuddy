@@ -20,6 +20,7 @@ internal static class Program
         RerunTargetsAreTheRecordedCharacters();
         VersionChangesOnEveryEdit();
         JoinFormatsEveryEntry();
+        UnstartedJoinTheRerunAfterLogout();
 
         Console.WriteLine($"passed {passes}, failed {failures}");
         return failures == 0 ? 0 : 1;
@@ -117,5 +118,26 @@ internal static class Program
         l.Record(2, "B", "y");
         var s = l.Join(", ", static (n, r) => $"{n} ({r})");
         Check("join.text", s == "A (x), B (y)", s);
+    }
+
+    // 被登出中止：中止的那一角＋還沒輪到的都進「只重跑跳過的」；已記過的原因不被蓋掉。
+    private static void UnstartedJoinTheRerunAfterLogout()
+    {
+        var ledger = new MultiCharSkipLedger();
+        ledger.BeginRound();
+        ledger.Record(1, "甲", "出售列表已關閉");
+        var v = ledger.Version;
+        var added = ledger.RecordUnstarted(new ulong[] { 1, 2, 3 }, c => "角" + c, "沒開始");
+        Check("unstarted.addedTwo", added == 2, $"added={added}");
+        Check("unstarted.keepsAbortReason", ledger.Entries[0].Reason == "出售列表已關閉", ledger.Entries[0].Reason);
+        var rerun = ledger.RerunTargets();
+        Check("unstarted.rerunHasAll", rerun != null && rerun.SetEquals(new ulong[] { 1, 2, 3 }), "");
+        Check("unstarted.versionBumped", ledger.Version != v);
+        var v2 = ledger.Version;
+        Check("unstarted.noneNew", ledger.RecordUnstarted(new ulong[] { 2 }, c => "x", "y") == 0 && ledger.Version == v2);
+        var legacy = new MultiCharSkipLedger();
+        legacy.BeginRound();
+        legacy.Record(1, "甲", "出售列表已關閉");
+        Check("unstarted.legacyMissesThem (負對照)", legacy.RerunTargets() is { Count: 1 } only && !only.Contains(2));
     }
 }

@@ -225,6 +225,15 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
     private string skippedNamesText = string.Empty;
     private string skippedDetailText = string.Empty;
 
+    /// <summary>本插件看到的最近一次登出；沒看過是 MinValue。</summary>
+    private DateTime lastLogoutAt = DateTime.MinValue;
+
+    /// <summary>上一輪被登出或斷線中止：下次登入時在聊天欄提示一次還剩幾角（只提示，不武裝）。</summary>
+    private bool abortNoticePending;
+
+    private readonly IClientState.LogoutDelegate onLogout;
+    private readonly Action onLogin;
+
     public MultiCharacterTour(MarketGuiEventHandler gui, MultiRetainerTour tour)
     {
         this.gui = gui;
@@ -235,6 +244,10 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
         onCharacterReadyForPostprocess = OnCharacterReadyForPostprocess;
         onTerritoryChanged = _ => lastTerritoryChangeAt = DateTime.UtcNow;
         ClientState.TerritoryChanged += onTerritoryChanged;
+        onLogout = (_, _) => lastLogoutAt = DateTime.UtcNow;
+        ClientState.Logout += onLogout;
+        onLogin = OnLogin;
+        ClientState.Login += onLogin;
 
         // 純通知用的抑制閘，形狀與 BatchReprice.ExternalDriverActive 相同：
         // 多角輪在跑的時候，每個角色各自的「全僱員重掛巡迴完成」都不響——
@@ -259,6 +272,8 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
         // 先退訂再收尾：收尾會取消巡迴，取消會回呼進來，這裡不想再被回呼一次。
         Framework.Update -= OnFrameworkUpdate;
         ClientState.TerritoryChanged -= onTerritoryChanged;
+        ClientState.Logout -= onLogout;
+        ClientState.Login -= onLogin;
         IPCManager.UnsubscribeCharacterAdditionalTask(onCharacterAdditionalTask);
         IPCManager.UnsubscribeCharacterReadyForPostprocess(onCharacterReadyForPostprocess);
         IPCManager.UnsubscribeMainControlsDraw(DrawArMainControlsButton);
@@ -437,6 +452,7 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
         roundRepriced = 0;
         roundBagListed = 0;
         skipLedger.BeginRound();
+        abortNoticePending = false;
 
         ChatGui.Print((only != null
                 ? "[Marketbuddy] Multi-character relisting armed for last round's skipped characters only: ?? character(s)."
@@ -1179,6 +1195,8 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
                 armed = false;
                 skipLedger.Record(cid, name, legReason);
                 ChatGui.PrintError("[Marketbuddy] Multi-character relisting stopped at ??: ??".Loc(name, legReason));
+                if (MultiCharTourRules.AbortedByLogout(ClientState.IsLoggedIn, lastLogoutAt, DateTime.UtcNow))
+                    NoteUnstartedAfterLogout();
                 break;
         }
 
@@ -1195,6 +1213,27 @@ internal sealed unsafe class MultiCharacterTour : IDisposable
             CompleteRound();
         else if (!armed)
             ReportSkippedOnce();
+    }
+
+    /// <summary>被登出或斷線中止：還沒輪到的角色也進「只重跑跳過的」清單，下次登入提示一次。</summary>
+    private void NoteUnstartedAfterLogout()
+    {
+        var added = skipLedger.RecordUnstarted(remaining,
+            c => targetNames.TryGetValue(c, out var n) ? n : $"CID {c:X}",
+            "not started: the round stopped when the game logged out or lost connection".Loc());
+        abortNoticePending = true;
+        Log.Information($"[MultiCharacterTour] 中止時遊戲已登出或斷線：還沒輪到的 {added} 角也列進「只重跑跳過的」，" +
+                        $"清單共 {skipLedger.Count} 角；下次登入提示一次，不會自動開始。");
+    }
+
+    private void OnLogin()
+    {
+        if (!abortNoticePending || armed || disposed)
+            return;
+        abortNoticePending = false;
+        ChatGui.Print("[Marketbuddy] The last multi-character round stopped when the game logged out or lost connection - ?? character(s) were not done. The rerun button next to \"Arm for one round\" arms a round for just them."
+            .Loc(skipLedger.Count));
+        Log.Information($"[MultiCharacterTour] 登入提示：上一輪中止，還有 {skipLedger.Count} 角沒做（只提示，沒有武裝）。");
     }
 
     /// <summary>一輪結束（跑完或中途停）時印一次跳過清單：聊天一行＋log 一行。</summary>

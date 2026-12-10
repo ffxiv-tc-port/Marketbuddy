@@ -22,6 +22,7 @@ internal static class Program
         HomeReturnAsksOnceAndOnlyWhenOn();
         HomeReturnStartResults();
         HomeReturnWaitVerdicts();
+        AbortCountsAsLogoutOnlyRightAfterOne();
 
         Console.WriteLine($"passed {passes}, failed {failures}");
         return failures == 0 ? 0 : 1;
@@ -150,5 +151,17 @@ internal static class Program
         Check("home.wait.idleIsGaveUp", HomeReturnRules.ClassifyState(0, early) == HomeReturnWait.GaveUp);
         Check("home.wait.lost", HomeReturnRules.ClassifyState(null, early) == HomeReturnWait.Lost);
         Check("home.wait.gaveUpBeatsCap", HomeReturnRules.ClassifyState(3, late) == HomeReturnWait.GaveUp);
+    }
+
+    // 登出會連帶關掉出售列表，中止原因看不出登出：以「已登出」或「登出後 30 秒內」判。
+    private static void AbortCountsAsLogoutOnlyRightAfterOne()
+    {
+        var now = new DateTime(2026, 12, 9, 8, 14, 58, DateTimeKind.Utc);
+        Check("logout.notLoggedIn", MultiCharTourRules.AbortedByLogout(false, DateTime.MinValue, now));
+        Check("logout.justNow", MultiCharTourRules.AbortedByLogout(true, now.AddMilliseconds(-118), now));
+        Check("logout.edge30s", MultiCharTourRules.AbortedByLogout(true, now.AddSeconds(-30), now));
+        Check("logout.tooOld", !MultiCharTourRules.AbortedByLogout(true, now.AddSeconds(-31), now));
+        Check("logout.never", !MultiCharTourRules.AbortedByLogout(true, DateTime.MinValue, now));
+        Check("logout.future", !MultiCharTourRules.AbortedByLogout(true, now.AddSeconds(5), now));
     }
 }
