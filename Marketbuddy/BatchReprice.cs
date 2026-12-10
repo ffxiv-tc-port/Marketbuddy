@@ -1387,15 +1387,15 @@ namespace Marketbuddy
             // ---------------- 候選 L：板上（家世界）別人的最低掛售價 ----------------
             var (competitor, peerBaseline, ownIsLowest, ownLowest, listingSource, listingAt) = PickListing(job, now);
 
-            // 🔑 板上最便宜的那一筆是我們自己掛的時候，L 一律當成「沒有」：
-            //    板上沒有給我們任何「該降到多少」的新資訊，而且我們不會自己壓自己的價。
+            // 板上最便宜的是自家掛單時，L 換成自家最低價本身（對齊、不再壓價），下一位賣家＝板上別人的最低價。
             var saleWitness = SaleWitness(job, now, conf.RelistLastSoldMaxAgeDays);
             var listingMedian = LastSoldPriceSource.SaleConsensusOrUnknown(job.ItemId, job.IsHq);
             var saleMedian = LastSoldPriceSource.SaleConsensusOrUnknown(job.ItemId, job.SaleHq);
             var peerRef = NewListingFallback.PeerReference(job.ItemId, job.IsHq, anomalyRule.Ratio,
                 conf.PriceConsensusWindowDays, now);
             var listing = ownIsLowest
-                ? PriceCandidate.None
+                ? RelistPricing.FromOwnLowest(ownLowest, competitor, ownBasis, listingAt, anomalyRule,
+                    listingMedian, saleWitness, peerRef)
                 : RelistPricing.FromListing(
                     competitor, peerBaseline, ownBasis, listingSource, listingAt, undercut, anomalyRule,
                     listingMedian, saleWitness, peerRef);
@@ -1407,15 +1407,17 @@ namespace Marketbuddy
                 saleMedian, competitor, peerRef);
 
             var saleIsOwn = SaleIsOwnPrice(job, out var ownSaleTag);
-            var decision = RelistPricing.Decide(listing, sale, saleIsOwn);
+            var decision = ownIsLowest
+                ? RelistPricing.DecideOwnLowest(listing, sale, saleIsOwn, listedPrice, newListing)
+                : RelistPricing.Decide(listing, sale, saleIsOwn);
             var fallbackTag = "-";
             if (newListing)
                 decision = ApplyNewListingFallback(job, decision, ownIsLowest, sale, undercut, anomalyRule, now,
                     out fallbackTag);
-            LogPricingDecision(job, listing, sale, decision, listedPrice, ownIsLowest, competitor, ownSaleTag,
-                fallbackTag, peerRef);
-            LogHistoryOutliers(job, listing, sale, anomalyRule, listingMedian, saleMedian, peerBaseline, saleWitness,
-                competitor);
+            LogPricingDecision(job, listing, sale, decision, listedPrice, ownIsLowest, ownLowest, competitor,
+                ownSaleTag, fallbackTag, peerRef);
+            LogHistoryOutliers(job, listing, sale, anomalyRule, listingMedian, saleMedian,
+                ownIsLowest ? competitor : peerBaseline, saleWitness, competitor);
 
             switch (decision.Outcome)
             {
@@ -1424,40 +1426,16 @@ namespace Marketbuddy
                         ReferenceKindOf(decision.Winner), cacheTag);
                     return;
 
-                case RelistOutcome.NoData:
-                    if (ownIsLowest)
-                    {
-                        HandleOwnIsLowest(job, ownLowest, cacheTag);
-                        return;
-                    }
+                case RelistOutcome.Keep:
+                    KeepOwnLowest(job, listedPrice, cacheTag);
+                    return;
 
+                case RelistOutcome.NoData:
                     HandleNoListings(job, cacheTag);
                     return;
             }
 
-            var target = decision.Price;
-
-            if (ownIsLowest)
-            {
-                // 走到這裡代表唯一的目標價來自成交價（L 在上面已經被當成「沒有」），
-                // 而成交價是與板上完全獨立的觀測 ⇒ 只往下用，絕不拿它把價格往上抬。
-                if (job.QuickListed)
-                {
-                    // 停在上限價的那一格絕不能留在上限價上；與自家最低價齊平，除非成交價更低。
-                    if (ownLowest > 0 && ownLowest < target)
-                    {
-                        HandleOwnIsLowest(job, ownLowest, cacheTag);
-                        return;
-                    }
-                }
-                else if (listedPrice < 0 || listedPrice <= target)
-                {
-                    HandleOwnIsLowest(job, ownLowest, cacheTag);
-                    return;
-                }
-            }
-
-            FinishPricing(job, (uint)target, cacheTag, null, SourceNoteFor(decision, sale));
+            FinishPricing(job, (uint)decision.Price, cacheTag, null, SourceNoteFor(decision, sale));
         }
 
         /// <summary>
@@ -1481,24 +1459,29 @@ namespace Marketbuddy
             var peerRef = NewListingFallback.PeerReference(job.ItemId, job.IsHq, anomalyRule.Ratio,
                 conf.PriceConsensusWindowDays, now);
             var listing = ownIsLowest
-                ? PriceCandidate.None
+                ? RelistPricing.FromOwnLowest(ownLowest, competitor, -1, listingAt, anomalyRule,
+                    listingMedian, saleWitness, peerRef)
                 : RelistPricing.FromListing(competitor, peerBaseline, -1, listingSource, listingAt, undercut, anomalyRule,
                     listingMedian, saleWitness, peerRef);
             var sale = RelistPricing.FromSale(
                 job.SaleUnitPrice, job.SaleAtUtc, job.SalePeerBaseline, -1, now, maxAgeDays, anomalyRule,
                 saleMedian, competitor, peerRef);
             var saleIsOwn = SaleIsOwnPrice(job, out var ownSaleTag);
-            var decision = ApplyNewListingFallback(job, RelistPricing.Decide(listing, sale, saleIsOwn), ownIsLowest,
-                sale, undercut, anomalyRule, now, out var fallbackTag);
-            LogPricingDecision(job, listing, sale, decision, -1, ownIsLowest, competitor, ownSaleTag, fallbackTag,
-                peerRef);
-            LogHistoryOutliers(job, listing, sale, anomalyRule, listingMedian, saleMedian, peerBaseline, saleWitness,
-                competitor);
+            var decision = ApplyNewListingFallback(job,
+                ownIsLowest
+                    ? RelistPricing.DecideOwnLowest(listing, sale, saleIsOwn, -1, newListing: true)
+                    : RelistPricing.Decide(listing, sale, saleIsOwn),
+                ownIsLowest, sale, undercut, anomalyRule, now, out var fallbackTag);
+            LogPricingDecision(job, listing, sale, decision, -1, ownIsLowest, ownLowest, competitor, ownSaleTag,
+                fallbackTag, peerRef);
+            LogHistoryOutliers(job, listing, sale, anomalyRule, listingMedian, saleMedian,
+                ownIsLowest ? competitor : peerBaseline, saleWitness, competitor);
 
+            // 自家最低價已在上面對齊過（含異常價保護）；再交給 Classify 會繞過那道保護。
             var taxPercent = CurrentTaxPercent();
             var outcome = BatchListRules.Classify(
                 decision.Outcome == RelistOutcome.Price ? decision.Price : -1,
-                decision.Outcome == RelistOutcome.Hold, ownIsLowest, ownLowest, job.VendorUnitPrice, taxPercent,
+                decision.Outcome == RelistOutcome.Hold, false, -1, job.VendorUnitPrice, taxPercent,
                 conf.BatchDelistBelowVendor, conf.BatchMinPrice, Configuration.MAX_PRICE, out var price);
 
             var note = outcome switch
@@ -1547,30 +1530,14 @@ namespace Marketbuddy
         }
 
         /// <summary>
-        /// 板上最便宜的那一筆是我們自己掛的 ⇒ 一般格什麼都不做，
-        /// 快速上架那一格與自家最低價齊平（它停在上限價上，那代表沒有人買得到）。
+        /// 板上最便宜的是自家掛單、這一格現價已不高於目標價（<see cref="RelistOutcome.Keep"/>）⇒ 不改，只告知。
         /// </summary>
-        private void HandleOwnIsLowest(SlotJob job, long ownLowest, string cacheTag)
+        private void KeepOwnLowest(SlotJob job, long listedPrice, string cacheTag)
         {
-            if (!job.QuickListed)
-            {
-                if (conf.MultiCharTourSkipStable)
-                    NoteStableAtListedPrice(job);
-                Skip(job, "[Marketbuddy] ??: your own listing is already the lowest (?? gil)".Loc(
-                    job.Name, ownLowest) + cacheTag);
-                return;
-            }
-
-            if (ownLowest > 0)
-            {
-                FinishPricing(job,
-                    (uint)Math.Clamp(ownLowest, Configuration.MIN_PRICE, Configuration.MAX_PRICE), cacheTag,
-                    "[Marketbuddy] ??: matched your own lowest listing at ?? gil".Loc(job.Name, ownLowest)
-                    + cacheTag);
-                return;
-            }
-
-            HandleNoListings(job, cacheTag);
+            if (conf.MultiCharTourSkipStable)
+                NoteStableAtListedPrice(job);
+            Skip(job, "[Marketbuddy] ??: already the lowest price (your own listing, ?? gil), no change needed".Loc(
+                job.Name, listedPrice < 0 ? "?" : listedPrice.ToString("N0")) + cacheTag);
         }
 
         /// <summary>
@@ -1582,7 +1549,8 @@ namespace Marketbuddy
             PriceCandidate sale, RelistPricing.UndercutRule undercut, RelistPricing.AnomalyRule rule, DateTime now,
             out string tag)
         {
-            if (decision.Outcome == RelistOutcome.Price || (decision.Outcome == RelistOutcome.NoData && ownIsLowest))
+            if (decision.Outcome is RelistOutcome.Price or RelistOutcome.Keep
+                || (decision.Outcome == RelistOutcome.NoData && ownIsLowest))
             {
                 tag = "-";
                 return decision;
@@ -1660,6 +1628,7 @@ namespace Marketbuddy
                 PriceSourceTag.Live or PriceSourceTag.Cache => " " + "(lowest listing ?? gil)".Loc(reference),
                 PriceSourceTag.Consensus => " " + "(recent sales consensus ?? gil)".Loc(reference),
                 PriceSourceTag.DcListing => " " + "(cheapest listing on another world ?? gil)".Loc(reference),
+                PriceSourceTag.Own => " " + "(matched your own lowest listing ?? gil)".Loc(reference),
                 _ => string.Empty,
             };
         }
@@ -1701,28 +1670,35 @@ namespace Marketbuddy
         /// </summary>
         /// <remarks>
         /// 🔴 要使用者回報的診斷（寫 <c>Information</c>）：它就是「事後查得到為什麼那一件掛在這個價」的那一行。
-        /// 📌 <c>boardCompetitor</c> 是獨立欄位而不是從 <c>L=</c> 讀：自家掛單是最低價時 L 會被
-        /// 當成「沒有」，那時候板上別人開多少仍然是判讀時必要的資訊。
+        /// 📌 <c>boardCompetitor</c> 是獨立欄位而不是從 <c>L=</c> 讀：自家掛單是最低價時 L 是自家最低價（<c>own:</c>），
+        /// 那時候板上別人開多少仍然是判讀時必要的資訊。<c>final=keep(N)</c>＝現價已不高於目標價 N，不改。
         /// </remarks>
+        /// <param name="ownLowest">這一頁自家掛單的最低單價；-1＝沒有或不知道。</param>
         /// <param name="fallbackTag">新上架退路的結果（見 <see cref="ApplyNewListingFallback"/>）。</param>
         /// <param name="peerRef">判下一位賣家是不是特殊掛單用的參照價；-1＝沒有。</param>
         private void LogPricingDecision(SlotJob job, PriceCandidate listing, PriceCandidate sale,
-            RelistDecision decision, long listedPrice, bool ownIsLowest, long competitor, string ownSaleTag,
-            string fallbackTag, long peerRef)
+            RelistDecision decision, long listedPrice, bool ownIsLowest, long ownLowest, long competitor,
+            string ownSaleTag, string fallbackTag, long peerRef)
         {
             var winner = decision.Winner.Source.Length == 0 ? "?" : decision.Winner.Source;
             var pick = decision.Outcome switch
             {
-                RelistOutcome.Price => winner,
+                RelistOutcome.Price or RelistOutcome.Keep => winner,
                 RelistOutcome.Hold => $"hold({winner})",
                 _ => "none",
+            };
+            var final = decision.Outcome switch
+            {
+                RelistOutcome.Price => decision.Price.ToString(),
+                RelistOutcome.Keep => $"keep({decision.Price})",
+                _ => "-",
             };
 
             Log.Information(
                 $"{Diag} PRICE item={job.ItemId} '{job.Name}' hq={job.IsHq} ours={listedPrice} " +
                 $"L={RelistPricing.Describe(listing)} S={RelistPricing.Describe(sale)} " +
-                $"ownIsLowest={ownIsLowest} boardCompetitor={competitor} listings={captured.Count} " +
-                $"pick={pick} final={(decision.Outcome == RelistOutcome.Price ? decision.Price.ToString() : "-")} " +
+                $"ownIsLowest={ownIsLowest} ownLowest={ownLowest} boardCompetitor={competitor} listings={captured.Count} " +
+                $"pick={pick} final={final} " +
                 $"saleMaxAgeDays={conf.RelistLastSoldMaxAgeDays} " +
                 $"surveyHours={conf.RelistSurveyFallbackHours} quickListed={job.QuickListed} probe={job.ProbeOnly} " +
                 $"ownSale={(decision.OwnSaleSkipped ? "skip" : ownSaleTag)} {OwnRetainerListingCounts(job)} " +

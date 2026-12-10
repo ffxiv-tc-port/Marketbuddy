@@ -100,6 +100,12 @@ namespace Marketbuddy
             /// <summary>參考價被異常低價保護擋下來了 ⇒ 按下去這一格不會動。</summary>
             public bool RelistHeld { get; init; }
 
+            /// <summary>
+            /// 板上最低是自家掛單、這一格已不高於目標價 ⇒ 按下去不改價；<see cref="RelistPrice"/> 是現價（讀不到時 0），
+            /// <see cref="RelistReference"/> 是自家最低價。
+            /// </summary>
+            public bool RelistKeep { get; init; }
+
             /// <summary>本世界目前的最低掛售價；<b>null＝查不到，不是 0</b>。</summary>
             public MarketPricePoint? MinWorld { get; init; }
 
@@ -451,6 +457,7 @@ namespace Marketbuddy
                 var relistReference = -1L;
                 var relistAtUtc = DateTime.MinValue;
                 var relistHeld = false;
+                var relistKeep = false;
                 if (conf.RelistUseLastSoldPrice)
                 {
                     var listedPrice = RetainerMarketPrice.TryGet(inventoryManager, i, out var listedRaw) ? (long)listedRaw : -1L;
@@ -458,6 +465,7 @@ namespace Marketbuddy
                     long boardWitness = -1;
                     long peerBaseline = -1;
                     var boardOwnIsLowest = false;
+                    long ownLowest = -1;
                     var listingSource = string.Empty;
                     var listingAt = DateTime.MinValue;
 
@@ -468,15 +476,9 @@ namespace Marketbuddy
                     {
                         competitor = RelistPricing.LowestCompetitor(
                             cachedListings, isHq, conf.BatchCompareHqOnly, ownRetainers,
-                            out peerBaseline, out boardOwnIsLowest, out _);
+                            out peerBaseline, out boardOwnIsLowest, out ownLowest);
                         boardWitness = competitor;
-                        if (boardOwnIsLowest)
-                        {
-                            // 與引擎同一條規則：自家掛單已經是最低時板上不提供目標價。
-                            competitor = -1;
-                            peerBaseline = -1;
-                        }
-                        else if (competitor >= 0)
+                        if (boardOwnIsLowest || competitor >= 0)
                         {
                             listingSource = PriceSourceTag.Cache;
                             listingAt = DateTime.UtcNow.AddMilliseconds(-Math.Max(0d, cacheAgeMs));
@@ -499,15 +501,20 @@ namespace Marketbuddy
                         sold.SoldAtUtc, now, conf.RelistLastSoldMaxAgeDays)
                         ? sold.UnitPrice
                         : -1L;
+                    // 自家最低時 L＝自家最低價，下一位賣家＝板上別人的最低價（與引擎相同）。
+                    var listingPeer = boardOwnIsLowest ? competitor : peerBaseline;
                     // 每幀路徑：只有真的有同業基準可排除時才收集參照價。
-                    var peerRef = anomalyRule.UseHistory && (peerBaseline > 0 || minWorld != null)
+                    var peerRef = anomalyRule.UseHistory && (listingPeer > 0 || minWorld != null)
                         ? NewListingFallback.PeerReference(slot->ItemId, isHq, anomalyRule.Ratio,
                             conf.PriceConsensusWindowDays, now)
                         : -1L;
-                    var listingCandidate = RelistPricing.FromListing(
-                        competitor, peerBaseline, listedPrice, listingSource, listingAt,
-                        undercutRule, anomalyRule,
-                        LastSoldPriceSource.SaleConsensusOrUnknown(slot->ItemId, isHq), saleWitness, peerRef);
+                    var listingMedian = LastSoldPriceSource.SaleConsensusOrUnknown(slot->ItemId, isHq);
+                    var listingCandidate = boardOwnIsLowest
+                        ? RelistPricing.FromOwnLowest(ownLowest, competitor, listedPrice, listingAt, anomalyRule,
+                            listingMedian, saleWitness, peerRef)
+                        : RelistPricing.FromListing(
+                            competitor, peerBaseline, listedPrice, listingSource, listingAt,
+                            undercutRule, anomalyRule, listingMedian, saleWitness, peerRef);
                     var saleCandidate = hasSold
                         ? RelistPricing.FromSale(
                             sold.UnitPrice, sold.SoldAtUtc,
@@ -518,10 +525,13 @@ namespace Marketbuddy
 
                     var saleIsOwn = hasSold && conf.RelistSkipOwnSalePrice
                                     && OwnPriceEcho.Contains(slot->ItemId, sold.Hq, sold.UnitPrice);
-                    var decision = RelistPricing.Decide(listingCandidate, saleCandidate, saleIsOwn);
+                    var parked = listedPrice >= Configuration.MAX_PRICE;
+                    var decision = boardOwnIsLowest
+                        ? RelistPricing.DecideOwnLowest(listingCandidate, saleCandidate, saleIsOwn, listedPrice, parked)
+                        : RelistPricing.Decide(listingCandidate, saleCandidate, saleIsOwn);
                     // 與引擎同一條規則：停在上限價的格子還沒有真的價，重掛時套新上架退路（BatchReprice.ApplySlot）。
-                    if (listedPrice >= Configuration.MAX_PRICE && conf.NewListingFallbackEnabled
-                        && decision.Outcome != RelistOutcome.Price)
+                    if (parked && conf.NewListingFallbackEnabled
+                        && decision.Outcome is RelistOutcome.NoData or RelistOutcome.Hold)
                     {
                         var inputs = NewListingFallback.Gather(slot->ItemId, isHq, conf.RelistLastSoldIgnoreQuality,
                             anomalyRule.Ratio, conf.PriceConsensusWindowDays,
@@ -536,6 +546,15 @@ namespace Marketbuddy
                     if (decision.Outcome == RelistOutcome.Price)
                         relistPrice = (uint)Math.Clamp(
                             decision.Price, Configuration.MIN_PRICE, Configuration.MAX_PRICE);
+                    else if (decision.Outcome == RelistOutcome.Keep)
+                    {
+                        // 按下重掛不改價 ⇒ 預告就是現價；參考價改成自家最低價（勝出的可能是成交價）。
+                        relistKeep = true;
+                        relistReference = ownLowest;
+                        if (listedPrice > 0)
+                            relistPrice = (uint)Math.Clamp(
+                                listedPrice, Configuration.MIN_PRICE, Configuration.MAX_PRICE);
+                    }
                 }
 
                 // 這個品質自己的紀錄；另一個品質只用來在滑鼠提示裡補一句
@@ -597,6 +616,7 @@ namespace Marketbuddy
                     RelistReference = relistReference,
                     RelistAtUtc = relistAtUtc,
                     RelistHeld = relistHeld,
+                    RelistKeep = relistKeep,
                     MinWorld = minWorld,
                     MinDc = minDc,
                     Age = conf.LiveSellListMarketColumns
@@ -1150,6 +1170,19 @@ namespace Marketbuddy
         /// </summary>
         private static void DrawRelistCell(in Row row)
         {
+            if (row.RelistKeep)
+            {
+                if (row.RelistPrice > 0)
+                    ImGui.TextUnformatted(DrawText.N0(row.RelistPrice));
+                else
+                    Grey("?");
+                if (ImGui.IsItemHovered())
+                    ShowTooltip(
+                        "Nobody else is selling this cheaper on your own world, and this listing is already no higher than your own cheapest listing (?? gil), so relisting leaves its price as it is."
+                            .Loc(row.RelistReference < 0 ? "?" : row.RelistReference.ToString("N0")));
+                return;
+            }
+
             if (row.RelistPrice > 0)
             {
                 ImGui.TextUnformatted(DrawText.N0(row.RelistPrice));
@@ -1171,6 +1204,9 @@ namespace Marketbuddy
                             .Loc(reference),
                     PriceSourceTag.DcListing =>
                         "Nobody else is selling this on your own world and there are not enough recent sales, so this is the cheapest ordinary listing on another world of your data centre (?? gil), with your undercut applied."
+                            .Loc(reference),
+                    PriceSourceTag.Own =>
+                        "The cheapest listing on your own world is one of your own (?? gil), so this is lowered to the same price, without undercutting it. That is no higher than the last sale, or there is none."
                             .Loc(reference),
                     _ =>
                         "The cheapest listing on your own world that is not yours is ?? gil, with your undercut applied. That is lower than the last sale, or there is none."

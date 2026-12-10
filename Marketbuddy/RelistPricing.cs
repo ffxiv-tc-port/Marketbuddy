@@ -26,6 +26,9 @@ namespace Marketbuddy
 
         /// <summary>新上架的退路：資料中心<b>別的世界</b>最便宜的一般掛單（Universalis 現在掛單＋巡檢記錄）。</summary>
         internal const string DcListing = "dc-listing";
+
+        /// <summary>板上最便宜的是自家掛單時，自家最低價本身（見 <see cref="RelistPricing.FromOwnLowest"/>）。</summary>
+        internal const string Own = "own";
     }
 
     /// <summary>
@@ -77,11 +80,19 @@ namespace Marketbuddy
 
         /// <summary>唯一的參考價被異常低價保護擋下來了 ⇒ 這一格不要動，但要說明原因。</summary>
         Hold = 2,
+
+        /// <summary>
+        /// 板上最低是自家掛單，而這一格現價不知道或已不高於目標價 ⇒ 不改（永不往上調）。
+        /// 只由 <see cref="RelistPricing.DecideOwnLowest"/> 產生。
+        /// </summary>
+        Keep = 3,
     }
 
     /// <summary>兩候選取低的結果。</summary>
     /// <param name="Outcome">處置。</param>
-    /// <param name="Price">目標價；只有 <see cref="RelistOutcome.Price"/> 時才有意義（其餘一律 -1）。</param>
+    /// <param name="Price">
+    /// 目標價；<see cref="RelistOutcome.Price"/> 時是要掛的價，<see cref="RelistOutcome.Keep"/> 時是拿來比的目標價（只給 log），其餘一律 -1。
+    /// </param>
     /// <param name="Winner">
     /// 勝出（或被擋下來）的那個候選，聊天訊息與 log 靠它講出「用的是哪個來源」。
     /// </param>
@@ -96,7 +107,8 @@ namespace Marketbuddy
     /// 再<b>取低者</b>——</para>
     /// <list type="bullet">
     ///   <item><b>L</b>＝板上（<b>家世界</b>）<b>別人的</b>最低掛售價，再套使用者的降價設定。
-    ///         🔴 <b>絕不拿別的世界的掛單當 L</b>：別的世界比我便宜不代表我在自己的市場吃虧。</item>
+    ///         🔴 <b>絕不拿別的世界的掛單當 L</b>：別的世界比我便宜不代表我在自己的市場吃虧。
+    ///         板上最便宜的是自家掛單時改用 <see cref="FromOwnLowest"/>＋<see cref="DecideOwnLowest"/>。</item>
     ///   <item><b>S</b>＝資料中心最近一筆成交價，無條件捨去到百位，而且<b>只採新鮮度窗內</b>的紀錄。</item>
     /// </list>
     /// <para>為什麼取低：使用者的目標是<b>賣掉</b>。成交價告訴我們「市場上真的有人以這個價買走」，
@@ -284,16 +296,52 @@ namespace Marketbuddy
             if (lowestCompetitor <= 0)
                 return PriceCandidate.None;
 
-            if (anomaly.UseHistory)
-                peerBaseline = PriceConsensus.SanitizePeer(lowestCompetitor, peerBaseline, peerReference, anomaly.Ratio);
-            var verdict = PriceAnomalyGuard.Evaluate(
-                lowestCompetitor, peerBaseline, ownListedPrice, anomaly, historyMedian, peerReference,
-                [peerBaseline, saleWitness], [saleWitness]);
+            var verdict = JudgeBoardPrice(lowestCompetitor, peerBaseline, ownListedPrice, anomaly, historyMedian,
+                saleWitness, peerReference);
 
             return new PriceCandidate(
                 lowestCompetitor,
                 verdict.IsAnomalous ? -1L : ApplyUndercut(lowestCompetitor, undercut),
                 source, verdict, atUtc, false);
+        }
+
+        /// <summary>
+        /// 板上最便宜的是自家掛單時的候選：目標＝自家最低價本身（對齊，不套降價設定），
+        /// 異常低價保護與 <see cref="FromListing"/> 同一套。
+        /// </summary>
+        /// <param name="ownLowest">自家掛單的最低單價；&lt;=0＝沒有候選。</param>
+        /// <param name="lowestCompetitor">板上別人的最低價，當「下一位賣家」；-1＝沒有。</param>
+        /// <param name="ownListedPrice">同 <see cref="FromListing"/>。</param>
+        /// <param name="atUtc">這個觀測是什麼時候的；<see cref="DateTime.MinValue"/>＝不知道。</param>
+        /// <param name="historyMedian">同 <see cref="FromListing"/>。</param>
+        /// <param name="saleWitness">同 <see cref="FromListing"/>。</param>
+        /// <param name="peerReference">同 <see cref="FromListing"/>。</param>
+        /// <remarks>不套降價：自家掛單彼此再壓 1 gil 只會一路往下掉。過保護是為了不把一筆打錯的自家低價複製到每一格。</remarks>
+        internal static PriceCandidate FromOwnLowest(
+            long ownLowest, long lowestCompetitor, long ownListedPrice, DateTime atUtc, AnomalyRule anomaly,
+            long historyMedian, long saleWitness, long peerReference)
+        {
+            if (ownLowest <= 0)
+                return PriceCandidate.None;
+
+            var verdict = JudgeBoardPrice(ownLowest, lowestCompetitor, ownListedPrice, anomaly, historyMedian,
+                saleWitness, peerReference);
+
+            return new PriceCandidate(
+                ownLowest,
+                verdict.IsAnomalous ? -1L : Math.Clamp(ownLowest, Configuration.MIN_PRICE, Configuration.MAX_PRICE),
+                PriceSourceTag.Own, verdict, atUtc, false);
+        }
+
+        /// <summary>板上價（別人的或自家的最低價）的異常低價判定；偏高只認成交當佐證，理由見 <see cref="FromListing"/>。</summary>
+        private static PriceAnomaly JudgeBoardPrice(long reference, long peerBaseline, long ownListedPrice,
+            AnomalyRule anomaly, long historyMedian, long saleWitness, long peerReference)
+        {
+            if (anomaly.UseHistory)
+                peerBaseline = PriceConsensus.SanitizePeer(reference, peerBaseline, peerReference, anomaly.Ratio);
+            return PriceAnomalyGuard.Evaluate(
+                reference, peerBaseline, ownListedPrice, anomaly, historyMedian, peerReference,
+                [peerBaseline, saleWitness], [saleWitness]);
         }
 
         /// <summary>
@@ -404,6 +452,36 @@ namespace Marketbuddy
                 return new RelistDecision(RelistOutcome.Hold, -1, sale, false);
 
             return new RelistDecision(RelistOutcome.NoData, -1, PriceCandidate.None, false);
+        }
+
+        /// <summary>
+        /// 板上最便宜的是自家掛單時的判定（引擎與所有預告共用）：自家最低價 <paramref name="own"/> 與成交價取低，
+        /// 這一格只往下調到那個價；現價不知道或已不高於它就 <see cref="RelistOutcome.Keep"/>。
+        /// </summary>
+        /// <param name="own"><see cref="FromOwnLowest"/> 的結果。</param>
+        /// <param name="sale"><see cref="FromSale"/> 的結果。</param>
+        /// <param name="saleIsOwnPrice">同 <see cref="Decide"/>。</param>
+        /// <param name="listedPrice">這一格目前的掛售價；-1＝不知道。</param>
+        /// <param name="newListing">新上架（快速上架停在上限價那格、批次上架查價）：現價不是真的價，一律照目標價掛。</param>
+        /// <remarks>
+        /// 成交價比自家最低更低時照成交價往下；但那是自家掛過的價（<paramref name="saleIsOwnPrice"/>）就停在自家最低價：
+        /// 自家的舊低價不該帶著每一格一路往下。
+        /// 自家最低價被判成異常、但這一格本來就不高於它時回 Keep 不回 Hold：沒有東西會被複製過去。
+        /// </remarks>
+        internal static RelistDecision DecideOwnLowest(PriceCandidate own, PriceCandidate sale, bool saleIsOwnPrice,
+            long listedPrice, bool newListing)
+        {
+            var decision = Decide(own, sale, saleIsOwnPrice);
+            if (newListing)
+                return decision;
+
+            if (decision.Outcome == RelistOutcome.Price)
+                return listedPrice > decision.Price ? decision : decision with { Outcome = RelistOutcome.Keep };
+
+            if (decision.Outcome == RelistOutcome.Hold && own.IsObserved && listedPrice <= own.Reference)
+                return new RelistDecision(RelistOutcome.Keep, own.Reference, own, false);
+
+            return decision;
         }
 
         /// <summary>新上架退路的輸入（值快照）。</summary>
