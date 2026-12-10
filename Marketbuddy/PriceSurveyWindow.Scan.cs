@@ -576,7 +576,7 @@ namespace Marketbuddy
                     GreyWrapped(DrawText.Loc(
                         "This world: last surveyed ??, which is past the keep-for window - the next scan starts over.",
                         FormatAge(row.AtUtc)));
-                    Tooltip("Raise \"Skip items already surveyed within (hours)\" if you want a longer memory.".Loc());
+                    Tooltip("Raise \"Skip items already surveyed within (hours)\" under \"Advanced scan options\" if you want a longer memory.".Loc());
                     return;
                 case SurveyWorldFreshness.OtherCharacter:
                     GreyWrapped(DrawText.Loc(
