@@ -88,21 +88,28 @@ namespace Marketbuddy
 
             DrawShoppingCost();
 
-            using (Disabled(running || paused))
+            // 收合本身不停用：掃描中也要能展開看目前的值。
+            var advancedOpen = ImGui.TreeNodeEx(DrawText.Concat("Advanced scan options".Loc(), "###mbsurveyadvanced"));
+            if (advancedOpen)
             {
-                ImGui.SetNextItemWidth(Px(200));
-                if (ImGui.SliderInt("Skip items already surveyed within (hours)".Loc(), ref conf.PriceSurveySkipHours, 0, 168))
-                    conf.Save();
-                TooltipInDisabled(
-                    "Items this world already answered within that many hours are skipped, so an interrupted survey can carry on. 0 = never skip, always ask again. Refusals and timeouts do not count as surveyed and are always asked again next round."
-                        .Loc());
+                using (Disabled(running || paused))
+                {
+                    ImGui.SetNextItemWidth(Px(200));
+                    if (ImGui.SliderInt("Skip items already surveyed within (hours)".Loc(), ref conf.PriceSurveySkipHours, 0, 168))
+                        conf.Save();
+                    TooltipInDisabled(
+                        "Items this world already answered within that many hours are skipped, so an interrupted survey can carry on. 0 = never skip, always ask again. Refusals and timeouts do not count as surveyed and are always asked again next round."
+                            .Loc());
 
-                ImGui.SetNextItemWidth(Px(200));
-                if (ImGui.SliderInt("Market cache that may be reused (seconds)".Loc(), ref conf.PriceSurveyCacheSeconds, 0, 3600))
-                    conf.Save();
-                TooltipInDisabled(
-                    "0 (default) = ask the server again for every item. A survey is meant to record what this world looks like right now; mixing in values from minutes ago leads to wrong conclusions later. Only raise it when re-running the same round."
-                        .Loc());
+                    ImGui.SetNextItemWidth(Px(200));
+                    if (ImGui.SliderInt("Market cache that may be reused (seconds)".Loc(), ref conf.PriceSurveyCacheSeconds, 0, 3600))
+                        conf.Save();
+                    TooltipInDisabled(
+                        "0 (default) = ask the server again for every item. A survey is meant to record what this world looks like right now; mixing in values from minutes ago leads to wrong conclusions later. Only raise it when re-running the same round."
+                            .Loc());
+                }
+
+                ImGui.TreePop();
             }
 
             ImGui.Spacing();
@@ -122,19 +129,37 @@ namespace Marketbuddy
             ImGui.Separator();
             ImGui.Spacing();
 
-            GreyWrapped(DrawText.Loc(
-                "The gap between items is currently ?? ms (shared with relisting's own throttle gate, which tunes itself).",
-                MarketRequestGate.IntervalMs));
-            Grey(DrawText.Loc("Log file: ??", PriceSurveyLog.FileName));
-            Tooltip(SafeLogPath());
+            // 間隔與記錄檔併成一行、完整句子與路徑放提示；「還在寫入」有警示意義，照舊各自獨立一行。
+            var shoppingOn = conf.PriceSurveyShoppingList;
+            GreyWrapped(shoppingOn
+                ? DrawText.Loc("Gap between items: ?? ms, log files: ?? and ??",
+                    (MarketRequestGate.IntervalMs, PriceSurveyLog.FileName, ShoppingSurveyLog.FileName),
+                    static (t, a) => t.Loc(a.Item1, a.Item2, a.Item3))
+                : DrawText.Loc("Gap between items: ?? ms, log file: ??",
+                    (MarketRequestGate.IntervalMs, PriceSurveyLog.FileName),
+                    static (t, a) => t.Loc(a.Item1, a.Item2)));
+            if (TooltipHovered())
+            {
+                using var tip = TcUi.BeginTooltip();
+                ImGui.TextUnformatted(DrawText.Loc(
+                    "The gap between items is currently ?? ms (shared with relisting's own throttle gate, which tunes itself).",
+                    MarketRequestGate.IntervalMs));
+                ImGui.Spacing();
+                ImGui.TextUnformatted(DrawText.Loc("Log file: ??", PriceSurveyLog.FileName));
+                ImGui.TextUnformatted(SafeLogPath());
+                if (shoppingOn)
+                {
+                    ImGui.Spacing();
+                    ImGui.TextUnformatted(DrawText.Loc("Shopping log file: ??", ShoppingSurveyLog.FileName));
+                }
+            }
 
             var pending = PriceSurveyLog.PendingCount;
             if (pending > 0)
                 Grey(DrawText.Loc("?? row(s) still being written to the log file.", pending));
 
-            if (conf.PriceSurveyShoppingList)
+            if (shoppingOn)
             {
-                Grey(DrawText.Loc("Shopping log file: ??", ShoppingSurveyLog.FileName));
                 var shoppingPending = ShoppingSurveyLog.PendingCount;
                 if (shoppingPending > 0)
                     Grey(DrawText.Loc("?? row(s) still being written to the shopping log file.", shoppingPending));

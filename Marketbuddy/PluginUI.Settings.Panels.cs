@@ -17,7 +17,17 @@ namespace Marketbuddy
                 "Batch repricing writes prices straight into the retainer's market container without opening any game window - which is exactly why it is fast, but it also means the game's sell list never redraws and keeps showing the prices it had when you opened it (a just-listed item stays at 999,999,999 on screen even though the server already has the right price). This panel is drawn by the plugin and re-read every frame, so it is always current. It only reads: no game windows are touched and nothing is clicked for you."
                     .Loc());
 
-            DrawLiveSellListDisplayOptions(conf);
+            // 只在設定頁收起；面板「選項」彈出框照舊攤開。
+            var hiddenItems = CountHiddenLiveSellListItems(conf);
+            var columnsTitle = hiddenItems > 0
+                ? DrawText.Loc("Columns shown on the live sell list (?? hidden)", hiddenItems)
+                : "Columns shown on the live sell list".Loc();
+            var columnsOpen = ImGui.TreeNodeEx(DrawText.Concat(columnsTitle, "###mbLiveSellListColumns"));
+            if (columnsOpen)
+            {
+                DrawLiveSellListDisplayOptions(conf);
+                ImGui.TreePop();
+            }
 
             ImGui.Spacing();
             if (ImGui.Checkbox("Show a running total next to the market board's results".Loc(),
@@ -167,6 +177,32 @@ namespace Marketbuddy
 
             if (changed)
                 conf.Save();
+        }
+
+        /// <summary>
+        /// 即時掛單面板上這一幀不會出現的項目數（僱員名＋13 欄），判準與 <c>LiveSellList</c> 畫表時一致：
+        /// 總開關關著＝底下各欄都算隱藏；「重掛後」那欄在重掛定價沒開時也算。
+        /// </summary>
+        private static int CountHiddenLiveSellListItems(Configuration conf)
+        {
+            var market = conf.LiveSellListMarketColumns;
+            var watch = conf.LiveSellListWatchColumns;
+            var hidden = 0;
+            if (!conf.LiveSellListShowRetainerName) hidden++;
+            if (!conf.LiveSellListShowQuantity) hidden++;
+            if (!conf.LiveSellListShowUnitPrice) hidden++;
+            if (!conf.LiveSellListShowTotal) hidden++;
+            if (!(market && conf.LiveSellListShowLowestWorld)) hidden++;
+            if (!(market && conf.LiveSellListShowLowestDc)) hidden++;
+            if (!(market && conf.LiveSellListShowLastSale)) hidden++;
+            if (!(market && conf.LiveSellListShowListedFor)) hidden++;
+            if (!conf.LiveSellListSalesHistoryColumn) hidden++;
+            if (!(watch && conf.LiveSellListShowNet)) hidden++;
+            if (!(watch && conf.LiveSellListShowCheaper)) hidden++;
+            if (!(watch && conf.LiveSellListShowDaysToSell)) hidden++;
+            if (!(watch && conf.LiveSellListShowTypicalBuy)) hidden++;
+            if (!(conf.RelistUseLastSoldPrice && conf.LiveSellListShowRelistColumn)) hidden++;
+            return hidden;
         }
 
         private static readonly string[] AnchorLabelKeys =
