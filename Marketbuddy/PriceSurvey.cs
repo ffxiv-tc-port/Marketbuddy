@@ -695,19 +695,7 @@ namespace Marketbuddy
                 return false;
             }
 
-            if (!conf.PriceSurveyEnabled)
-            {
-                reason = "This feature is not enabled yet".Loc();
-                return false;
-            }
-
-            if (IPCManager.IsLocked)
-            {
-                reason = "locked via IPC by another plugin".Loc();
-                return false;
-            }
-
-            if (BlockedByOtherWork(out reason))
+            if (BlockedForStartOrResume(out reason))
                 return false;
 
             // 🔴 排除清單的第三個用途：站在被排除的世界上也不准開始掃描。
@@ -743,19 +731,7 @@ namespace Marketbuddy
                 return false;
             }
 
-            if (!conf.PriceSurveyEnabled)
-            {
-                reason = "This feature is not enabled yet".Loc();
-                return false;
-            }
-
-            if (IPCManager.IsLocked)
-            {
-                reason = "locked via IPC by another plugin".Loc();
-                return false;
-            }
-
-            if (BlockedByOtherWork(out reason))
+            if (BlockedForStartOrResume(out reason))
                 return false;
 
             // 🔴 這一輪的每一列都記著它是在 worldId 問到的。在別的世界接著跑會把
@@ -1931,6 +1907,24 @@ namespace Marketbuddy
         /// 🔑 後者 <see cref="AutoRetainerBridge.IsBusy"/> 刻意回 false（讓巡迴自己的閘門讓開），但巡檢不是那段交接的一部分，照樣要讓。
         /// </summary>
         private static bool AutoRetainerBusyForSurvey => AutoRetainerBridge.IsBusy || AutoRetainerBridge.ExternalDriveActive;
+
+        /// <summary>開始與接續共用的三道：功能沒開、被 IPC 鎖住、<see cref="BlockedByOtherWork"/>（依此順序）。回 true＝擋下。</summary>
+        private bool BlockedForStartOrResume(out string reason)
+        {
+            if (!conf.PriceSurveyEnabled)
+            {
+                reason = "This feature is not enabled yet".Loc();
+                return true;
+            }
+
+            if (IPCManager.IsLocked)
+            {
+                reason = "locked via IPC by another plugin".Loc();
+                return true;
+            }
+
+            return BlockedByOtherWork(out reason);
+        }
 
         private bool BlockedByOtherWork(out string reason)
         {
