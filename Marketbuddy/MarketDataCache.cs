@@ -200,18 +200,13 @@ namespace Marketbuddy
         public static bool TryGet(uint itemId, int maxAgeSeconds,
             out List<(uint Price, bool IsHq, ulong RetainerId)> listings, out double ageMs)
         {
-            listings = [];
-            ageMs = -1;
-            if (maxAgeSeconds <= 0)
+            if (!TryPeek(itemId, maxAgeSeconds, out var cached, out ageMs))
+            {
+                listings = [];
                 return false;
-            if (!Cache.TryGetValue(itemId, out var entry))
-                return false;
+            }
 
-            ageMs = (DateTime.UtcNow - entry.At).TotalMilliseconds;
-            if (ageMs > maxAgeSeconds * 1000d)
-                return false;
-
-            listings = new List<(uint, bool, ulong)>(entry.Listings);
+            listings = new List<(uint, bool, ulong)>(cached);
             return true;
         }
 
