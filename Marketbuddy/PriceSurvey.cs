@@ -2723,12 +2723,7 @@ namespace Marketbuddy
                     break;
             }
 
-            offeringsPending = false;
-            offeringsReceived = false;
-            historySeen = false;
-            captured.Clear();
-            capturedSales.Clear();
-            salesSeen = false;
+            ClearCaptured();
 
             queueIndex++;
             attempt = 0;
@@ -2831,6 +2826,17 @@ namespace Marketbuddy
                 $"閘門 {MarketRequestGate.IntervalMs} ms。清單沒有重建，已經問過的不會再問一次。");
         }
 
+        /// <summary>這一件收到的掛單與成交紀錄全部作廢（換下一件、暫停、重設時用）。</summary>
+        private void ClearCaptured()
+        {
+            offeringsPending = false;
+            offeringsReceived = false;
+            historySeen = false;
+            captured.Clear();
+            capturedSales.Clear();
+            salesSeen = false;
+        }
+
         /// <summary>
         /// 把「正在等的那一件」的狀態清乾淨——<b>不動</b>佇列、進度與統計。
         /// <see cref="ResetRun"/> 與 <see cref="PauseRun"/> 共用這一段。
@@ -2840,12 +2846,7 @@ namespace Marketbuddy
             phase = ItemPhase.Throttle;
             attempt = 0;
             notBefore = DateTime.MinValue;
-            offeringsPending = false;
-            offeringsReceived = false;
-            historySeen = false;
-            captured.Clear();
-            capturedSales.Clear();
-            salesSeen = false;
+            ClearCaptured();
 
             // 探針槽裡任何還沒被取走的答覆都已經無主。
             MarketRequestResultProbe.ArmForRequest();
