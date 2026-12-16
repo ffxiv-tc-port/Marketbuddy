@@ -11,6 +11,7 @@
     </PropertyGroup>
     <ItemGroup>
         <Compile Include="../../Marketbuddy/ClearOutPlan.cs" Link="ClearOutPlan.cs" />
+        <Compile Include="../../Marketbuddy/RecordBookPrune.cs" Link="RecordBookPrune.cs" />
         <Compile Include="../../Marketbuddy/VendorSellPlan.cs" Link="VendorSellPlan.cs" />
     </ItemGroup>
 </Project>

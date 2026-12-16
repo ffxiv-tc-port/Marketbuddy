@@ -82,31 +82,8 @@ namespace Marketbuddy
 
         /// <summary>丟掉超過 <see cref="Retention"/> 沒查過的；還超過上限就從最舊的開始丟。</summary>
         public int Prune(DateTime nowUtc)
-        {
-            var cutoff = nowUtc - Retention;
-            var drop = new List<StableListingKey>();
-            foreach (var r in records.Values)
-            {
-                if (r.CheckedUtc < cutoff)
-                    drop.Add(r.Key);
-            }
-
-            foreach (var key in drop)
-                records.Remove(key);
-            var removed = drop.Count;
-            if (records.Count <= MaxRecords)
-                return removed;
-
-            var ordered = new List<StableListingRecord>(records.Values);
-            ordered.Sort((a, b) => a.CheckedUtc != b.CheckedUtc ? a.CheckedUtc.CompareTo(b.CheckedUtc) : CompareKey(a.Key, b.Key));
-            for (var i = 0; i < ordered.Count - MaxRecords; i++)
-            {
-                records.Remove(ordered[i].Key);
-                removed++;
-            }
-
-            return removed;
-        }
+            => RecordBookPrune.Prune(records, nowUtc - Retention, MaxRecords,
+                static r => r.CheckedUtc, static r => r.Key, CompareKey);
 
         public string ToCsv()
         {

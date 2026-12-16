@@ -92,33 +92,8 @@ namespace Marketbuddy
 
         /// <summary>丟掉最後一次下架超過 <see cref="MaxAgeDays"/> 天的；還超過上限就從最舊的開始丟。回傳丟掉幾列。</summary>
         public int Prune(DateTime nowUtc)
-        {
-            var cutoff = nowUtc.AddDays(-MaxAgeDays);
-            var drop = new List<VendorSellKey>();
-            foreach (var r in records.Values)
-            {
-                if (r.LastDelistUtc < cutoff)
-                    drop.Add(r.Key);
-            }
-
-            foreach (var key in drop)
-                records.Remove(key);
-            var removed = drop.Count;
-            if (records.Count <= MaxRecords)
-                return removed;
-
-            var ordered = new List<LowPriceDelistRecord>(records.Values);
-            ordered.Sort((a, b) => a.LastDelistUtc != b.LastDelistUtc
-                ? a.LastDelistUtc.CompareTo(b.LastDelistUtc)
-                : CompareKey(a.Key, b.Key));
-            for (var i = 0; i < ordered.Count - MaxRecords; i++)
-            {
-                records.Remove(ordered[i].Key);
-                removed++;
-            }
-
-            return removed;
-        }
+            => RecordBookPrune.Prune(records, nowUtc.AddDays(-MaxAgeDays), MaxRecords,
+                static r => r.LastDelistUtc, static r => r.Key, CompareKey);
 
         public string ToCsv()
         {
