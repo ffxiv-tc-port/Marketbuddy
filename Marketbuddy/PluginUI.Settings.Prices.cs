@@ -53,16 +53,7 @@ namespace Marketbuddy
 
             ImGui.Spacing();
             ImGui.SetNextItemWidth(FontPx(45));
-            if (conf.UndercutUsePercent)
-            {
-                if (ImGui.InputInt("##percundercut", ref conf.UndercutPercent, 0))
-                    UndercutPriceChanged();
-            }
-            else
-            {
-                if (ImGui.InputInt("##gilundercut", ref conf.UndercutPrice, 0))
-                    UndercutPriceChanged();
-            }
+            DrawUndercutAmountInput();
             ImGui.SameLine();
             ImGui.SetNextItemWidth(FontPx(55));
             DrawUndercutTypeSelector();

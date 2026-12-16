@@ -109,6 +109,16 @@ namespace Marketbuddy
             ImGui.TextUnformatted("undercut".Loc());
             ImGui.SameLine();
             ImGui.SetNextItemWidth(FontPx(90));
+            DrawUndercutAmountInput();
+
+            ImGui.SameLine();
+            ImGui.SetNextItemWidth(FontPx(70));
+            DrawUndercutTypeSelector();
+        }
+
+        /// <summary>降價金額輸入框（依單位切 % 或 gil）；寬度由呼叫端先 SetNextItemWidth。</summary>
+        private void DrawUndercutAmountInput()
+        {
             if (conf.UndercutUsePercent)
             {
                 if (ImGui.InputInt("##percundercut", ref conf.UndercutPercent, 0))
@@ -119,10 +129,6 @@ namespace Marketbuddy
                 if (ImGui.InputInt("##gilundercut", ref conf.UndercutPrice, 0))
                     UndercutPriceChanged();
             }
-
-            ImGui.SameLine();
-            ImGui.SetNextItemWidth(FontPx(70));
-            DrawUndercutTypeSelector();
         }
 
         private void DrawBatchRepriceRow()
