@@ -662,6 +662,12 @@ namespace Marketbuddy
 
             GreyWrapped(DrawText.Loc("World ??  Source ??", survey.WorldName, survey.SourceLabel));
             GreyWrapped("Nothing is being asked while paused, and it will not resume on its own - press Continue.".Loc());
+            DrawRoundCounts();
+        }
+
+        /// <summary>這一輪的計數列（記了幾列、各結果幾件、略過幾件）；暫停中與執行中共用。</summary>
+        private void DrawRoundCounts()
+        {
             GreyWrapped(statsText.Get(
                 (survey.RecordedRows, survey.OkCount, survey.EmptyCount, survey.RefusedCount,
                     survey.TimeoutCount, survey.CacheCount),
@@ -709,13 +715,7 @@ namespace Marketbuddy
 
             ImGui.TextUnformatted(DrawText.Loc("Current: ??", ItemName(survey.CurrentItemId)));
             GreyWrapped(DrawText.Loc("World ??  Source ??", survey.WorldName, survey.SourceLabel));
-            GreyWrapped(statsText.Get(
-                (survey.RecordedRows, survey.OkCount, survey.EmptyCount, survey.RefusedCount,
-                    survey.TimeoutCount, survey.CacheCount),
-                static k => "?? row(s) recorded  ?? found  ?? nobody selling  ?? refused  ?? timed out  ?? from cache".Loc(
-                    k.Item1, k.Item2, k.Item3, k.Item4, k.Item5, k.Item6)));
-            if (survey.SkippedAlreadyDone > 0)
-                Grey(DrawText.Loc("?? item(s) skipped (surveyed within the keep-for window)", survey.SkippedAlreadyDone));
+            DrawRoundCounts();
 
             // 🔑 「這一輪多花的時間花在哪」要看得見：多查了幾件、記了幾列。
             if (survey.ShoppingExtraQueued > 0 || survey.ShoppingRecordedRows > 0)
