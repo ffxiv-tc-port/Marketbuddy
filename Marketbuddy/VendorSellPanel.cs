@@ -187,11 +187,7 @@ namespace Marketbuddy
             }
 
             if (disabled)
-            {
-                ImGui.EndDisabled();
-                if (!string.IsNullOrEmpty(reason) && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip(reason);
-            }
+                ImGuiEx.EndDisabledWithReason(reason, false);
         }
 
         private void DrawDetails()

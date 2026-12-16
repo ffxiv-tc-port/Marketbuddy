@@ -67,4 +67,23 @@ public static class ImGuiEx
         var labelWidth = ImGui.CalcTextSize(label, true).X;
         return labelWidth > 0 ? itemWidth + ImGui.GetStyle().ItemInnerSpacing.X + labelWidth : itemWidth;
     }
+
+    /// <summary>
+    /// 停用中按鈕的收尾：<c>EndDisabled</c>，滑過時顯示 <paramref name="reason"/>（空字串＝不顯示）。
+    /// <paramref name="fullAlpha"/>＝說明框推回全亮；兩種外觀都有呼叫端在用，不要統一。
+    /// </summary>
+    internal static void EndDisabledWithReason(string reason, bool fullAlpha)
+    {
+        ImGui.EndDisabled();
+        if (string.IsNullOrEmpty(reason) || !ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            return;
+        if (!fullAlpha)
+        {
+            ImGui.SetTooltip(reason);
+            return;
+        }
+
+        using var tooltipAlpha = new global::Dalamud.Interface.Utility.Raii.ImRaii.Style().Push(ImGuiStyleVar.Alpha, 1f);
+        ImGui.SetTooltip(reason);
+    }
 }

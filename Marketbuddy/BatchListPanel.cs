@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface.Colors;
-using Dalamud.Interface.Utility.Raii;
 using Marketbuddy.Common;
 
 namespace Marketbuddy
@@ -177,14 +176,7 @@ namespace Marketbuddy
             if (ImGuiEx.MarketActionButton(startLabel.Get(stacks, static n => "List ?? ticked stack(s)".Loc(n) + "##mbbatchliststart"), "mbbatchliststart"))
                 lister.Start(lister.TickedPicks(), lister.CandidateSource, false, forceRequery: ImGui.GetIO().KeyCtrl);
             if (disabled)
-            {
-                ImGui.EndDisabled();
-                if (!string.IsNullOrEmpty(reason) && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                {
-                    using var tooltipAlpha = new ImRaii.Style().Push(ImGuiStyleVar.Alpha, 1f);
-                    ImGui.SetTooltip(reason);
-                }
-            }
+                ImGuiEx.EndDisabledWithReason(reason, true);
             else if (ImGui.IsItemHovered())
             {
                 ImGui.SetTooltip(

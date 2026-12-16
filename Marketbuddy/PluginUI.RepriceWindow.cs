@@ -165,11 +165,7 @@ namespace Marketbuddy
             if (MarketActionButton(DrawText.Concat(label, "##mbbatchstart"), "mbbatchstart"))
                 engine.Start();
             if (disabled)
-            {
-                ImGui.EndDisabled();
-                if (!string.IsNullOrEmpty(reason) && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip(reason);
-            }
+                ImGuiEx.EndDisabledWithReason(reason, false);
             else if (ImGui.IsItemHovered())
             {
                 ImGui.SetTooltip(PricingRuleText());
@@ -288,11 +284,7 @@ namespace Marketbuddy
             }
 
             if (disabled)
-            {
-                ImGui.EndDisabled();
-                if (!string.IsNullOrEmpty(reason) && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip(reason);
-            }
+                ImGuiEx.EndDisabledWithReason(reason, false);
         }
 
         /// <summary>
@@ -375,11 +367,7 @@ namespace Marketbuddy
             }
 
             if (disabled)
-            {
-                ImGui.EndDisabled();
-                if (!string.IsNullOrEmpty(reason) && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip(reason);
-            }
+                ImGuiEx.EndDisabledWithReason(reason, false);
         }
     }
 }

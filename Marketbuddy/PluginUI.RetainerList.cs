@@ -200,11 +200,7 @@ namespace Marketbuddy
             if (ImGui.Button(DrawText.Concat(tourLabel, "##mbtourstart")))
                 tour.Start(TourMode.Reprice);
             if (disabled)
-            {
-                ImGui.EndDisabled();
-                if (!string.IsNullOrEmpty(reason) && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip(reason);
-            }
+                ImGuiEx.EndDisabledWithReason(reason, false);
             else if (ImGui.IsItemHovered())
             {
                 ImGui.SetTooltip(PricingRuleText());
@@ -223,14 +219,7 @@ namespace Marketbuddy
             if (ImGui.Button(DrawText.Concat("Relist and replenish all retainers".Loc(), "##mbreplenishstart")))
                 tour.Start(TourMode.Replenish);
             if (disabled)
-            {
-                ImGui.EndDisabled();
-                if (!string.IsNullOrEmpty(reason) && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                {
-                    using var tooltipAlpha = new ImRaii.Style().Push(ImGuiStyleVar.Alpha, 1f);
-                    ImGui.SetTooltip(reason);
-                }
-            }
+                ImGuiEx.EndDisabledWithReason(reason, true);
             else if (ImGui.IsItemHovered())
             {
                 ImGui.SetTooltip(
@@ -258,14 +247,7 @@ namespace Marketbuddy
                     static n => "List from your bags at retainers with free slots (?? ticked)".Loc(n) + "##mbbagtourstart")))
                 tour.Start(TourMode.BagList);
             if (disabled)
-            {
-                ImGui.EndDisabled();
-                if (!string.IsNullOrEmpty(reason) && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                {
-                    using var tooltipAlpha = new ImRaii.Style().Push(ImGuiStyleVar.Alpha, 1f);
-                    ImGui.SetTooltip(reason);
-                }
-            }
+                ImGuiEx.EndDisabledWithReason(reason, true);
             else if (ImGui.IsItemHovered())
             {
                 ImGui.SetTooltip(
@@ -371,14 +353,7 @@ namespace Marketbuddy
             }
 
             if (disabled)
-            {
-                ImGui.EndDisabled();
-                if (!string.IsNullOrEmpty(reason) && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                {
-                    using var tooltipAlpha = new ImRaii.Style().Push(ImGuiStyleVar.Alpha, 1f);
-                    ImGui.SetTooltip(reason);
-                }
-            }
+                ImGuiEx.EndDisabledWithReason(reason, true);
         }
 
         /// <summary>單價門檻有沒有開著（0 = 停用 = 全部下架）。</summary>
@@ -533,11 +508,7 @@ namespace Marketbuddy
             }
 
             if (disabled)
-            {
-                ImGui.EndDisabled();
-                if (!string.IsNullOrEmpty(reason) && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip(reason);
-            }
+                ImGuiEx.EndDisabledWithReason(reason, false);
         }
     }
 }
