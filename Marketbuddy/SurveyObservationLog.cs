@@ -146,17 +146,7 @@ namespace Marketbuddy
                 if (File.Exists(ackPath))
                     long.TryParse(File.ReadAllText(ackPath).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out acked);
 
-                var path = Path.Combine(directory, FileName);
-                if (File.Exists(path))
-                {
-                    using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                    using var reader = new StreamReader(stream, Encoding.UTF8, true);
-                    while (reader.ReadLine() is { } text)
-                    {
-                        if (text.Length > 0 && TryParse(text, out var line))
-                            lines.Add(line);
-                    }
-                }
+                CsvAppendFile.ReadInto(Path.Combine(directory, FileName), TryParse, lines);
             }
             catch (Exception e)
             {

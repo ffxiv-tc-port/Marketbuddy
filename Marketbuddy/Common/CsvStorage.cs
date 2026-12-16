@@ -51,6 +51,31 @@ namespace Marketbuddy.Common
         }
     }
 
+    /// <summary>追加式 CSV 紀錄檔的讀回（與 <see cref="CsvAppendLog{T}"/> 配對）。</summary>
+    internal static class CsvAppendFile
+    {
+        internal delegate bool TryParseLine<T>(string line, out T row);
+
+        /// <summary>
+        /// 逐行解析，成功的列依檔案順序加進 <paramref name="into"/>（空行不交給 <paramref name="parse"/>）。
+        /// 檔案不存在＝什麼都不加；讀不動照常擲出，已加進去的列留著。
+        /// </summary>
+        internal static void ReadInto<T>(string path, TryParseLine<T> parse, List<T> into)
+        {
+            if (!File.Exists(path))
+                return;
+
+            // FileShare.ReadWrite：我們自己的 flush 工作可能正開著它在追加。
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            while (reader.ReadLine() is { } line)
+            {
+                if (line.Length > 0 && parse(line, out var row))
+                    into.Add(row);
+            }
+        }
+    }
+
     /// <summary>
     /// 會整份重寫的紀錄檔「讀不到」時的重讀節奏（測試可以改小）。
     /// 🔴 讀到之前不標成已載入、不整份重寫：把讀失敗當成空紀錄再存檔，就是拿空的蓋掉原檔。

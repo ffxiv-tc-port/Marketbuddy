@@ -166,20 +166,7 @@ namespace Marketbuddy
             var result = new List<PriceSurveyRow>();
             try
             {
-                var path = FilePath;
-                if (!File.Exists(path))
-                    return result;
-
-                // FileShare.ReadWrite：我們自己的 flush 工作可能正開著它在追加。
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
-                while (reader.ReadLine() is { } line)
-                {
-                    if (line.Length == 0)
-                        continue;
-                    if (TryParse(line, out var row))
-                        result.Add(row);
-                }
+                CsvAppendFile.ReadInto(FilePath, TryParse, result);
             }
             catch (Exception e)
             {
