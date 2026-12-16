@@ -475,18 +475,15 @@ namespace Marketbuddy
 
         internal const string RetryingUnreadable = "Can't read ??, retrying every so often...";
 
-        /// <summary>觀測記錄檔不自己排重讀，下一次有人用到它才重讀。</summary>
-        private const string UnreadableTryLater = "Can't read ??, it will be tried again later.";
-
         /// <summary><see cref="TourStatus"/> 在講「讀不到某個檔」時那個檔的完整路徑（畫面放 tooltip）；換別的狀態就變回 null。</summary>
         internal string? TourStatusPath { get; private set; }
 
         /// <summary>每格都會進來：同一個檔已經在顯示就不重組字串。</summary>
-        private void ShowTourUnreadable(string template, string fileName, string path)
+        private void ShowTourUnreadable(string fileName, string path)
         {
             if (ReferenceEquals(TourStatusPath, path))
                 return;
-            TourStatus = template.Loc(fileName);
+            TourStatus = RetryingUnreadable.Loc(fileName);
             TourStatusPath = path;
         }
 
@@ -1682,7 +1679,7 @@ namespace Marketbuddy
                         DisarmTour("the world progress file never finished loading".Loc());
                 }
                 else if (unreadable)
-                    ShowTourUnreadable(RetryingUnreadable, PriceSurveyWorldLog.FileName, PriceSurveyWorldLog.FilePath);
+                    ShowTourUnreadable(PriceSurveyWorldLog.FileName, PriceSurveyWorldLog.FilePath);
                 else
                     TourStatus = "Reading the world progress file...".Loc();
                 return;

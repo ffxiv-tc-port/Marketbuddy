@@ -193,16 +193,18 @@ namespace Marketbuddy
 
             if (fullItemsTask is not { IsCompleted: true } || !Link.ObservationsLoaded || !Link.Progress.IsLoaded)
             {
-                string? template = null, fileName = null, path = null;
+                // 觀測檔讀失敗後不自己排重讀；BeginLoad 自帶退避間隔，每格呼叫也只在到期時重讀一次。
+                Link.EnsureObservationsLoaded();
+                string? fileName = null, path = null;
                 if (Link.Observations.ReadFailing)
-                    (template, fileName, path) = (UnreadableTryLater, SurveyObservationLog.FileName, Link.Observations.FilePath);
+                    (fileName, path) = (SurveyObservationLog.FileName, Link.Observations.FilePath);
                 else if (Link.Progress.ReadFailing)
-                    (template, fileName, path) = (RetryingUnreadable, SurveyRoundProgress.FileName, Link.Progress.FilePath);
+                    (fileName, path) = (SurveyRoundProgress.FileName, Link.Progress.FilePath);
 
                 if (path == null)
                     TourStatus = "Reading the observation file...".Loc();
                 else
-                    ShowTourUnreadable(template!, fileName!, path);
+                    ShowTourUnreadable(fileName!, path);
                 if (now > tourDeadline)
                 {
                     if (path == null)
