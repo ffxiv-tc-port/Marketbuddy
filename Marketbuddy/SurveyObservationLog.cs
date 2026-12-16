@@ -92,12 +92,18 @@ namespace Marketbuddy
         internal SurveyObservationLog(string directory, Action<string> log)
         {
             this.directory = directory;
+            FilePath = Path.Combine(directory, FileName);
             this.log = log;
             writer = new CsvAppendLog<Line>(gate, () => Path.Combine(directory, FileName), Header, Format,
                 e => log($"觀測記錄檔寫入失敗（{FileName}）：{e.GetType().Name}：{e.Message}。還沒寫進去的列每隔幾秒重試；仍失敗時每 10 分鐘回報一次。"));
         }
 
         internal bool IsLoaded => Volatile.Read(ref loadState) == 2;
+
+        /// <summary>讀過而且失敗、還沒讀到（下一次 <see cref="BeginLoad"/> 照排重讀）。</summary>
+        internal bool ReadFailing => Volatile.Read(ref loadState) != 2 && Volatile.Read(ref loadFailures) > 0;
+
+        internal string FilePath { get; }
 
         internal int OutboxCount
         {

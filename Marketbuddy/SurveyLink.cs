@@ -96,6 +96,8 @@ namespace Marketbuddy
         /// <summary>代掃與全市場掃描的世界進度（存檔）。</summary>
         internal SurveyRoundProgress Progress => progress;
 
+        internal SurveyObservationLog Observations => observations;
+
         /// <summary>觀測索引讀完了（全市場掃描排清單前要等它）。</summary>
         internal bool ObservationsLoaded => observations.IsLoaded;
 

@@ -193,9 +193,24 @@ namespace Marketbuddy
 
             if (fullItemsTask is not { IsCompleted: true } || !Link.ObservationsLoaded || !Link.Progress.IsLoaded)
             {
-                TourStatus = "Reading the observation file...".Loc();
+                string? template = null, fileName = null, path = null;
+                if (Link.Observations.ReadFailing)
+                    (template, fileName, path) = (UnreadableTryLater, SurveyObservationLog.FileName, Link.Observations.FilePath);
+                else if (Link.Progress.ReadFailing)
+                    (template, fileName, path) = (RetryingUnreadable, SurveyRoundProgress.FileName, Link.Progress.FilePath);
+
+                if (path == null)
+                    TourStatus = "Reading the observation file...".Loc();
+                else
+                    ShowTourUnreadable(template!, fileName!, path);
                 if (now > tourDeadline)
-                    DisarmTour("the observation file never finished loading".Loc());
+                {
+                    if (path == null)
+                        DisarmTour("the observation file never finished loading".Loc());
+                    else
+                        DisarmTourUnreadable(fileName!, path);
+                }
+
                 return;
             }
 

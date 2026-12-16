@@ -466,14 +466,17 @@ internal static class Program
         rig.Change(5);
         Thread.Sleep(50);
         Check("saver-unread-does-not-write", !rig.Saver.Loaded && rig.Attempts == 0, $"attempts={rig.Attempts}");
+        Check("saver-unread-says-failing", rig.Saver.ReadFailing);
         var sw = Stopwatch.StartNew();
         while (!rig.Saver.Loaded && sw.ElapsedMilliseconds < 5000)
             Thread.Sleep(5);
         Check("saver-reread-merges-and-writes", rig.Settled() && reads == 3 && rig.Written == 105, $"reads={reads} written={rig.Written}");
         Check("saver-read-failure-said-once", rig.Failures == 1, $"failures={rig.Failures}");
+        Check("saver-reread-clears-failing", !rig.Saver.ReadFailing);
 
         var clean = new SaverRig();
         clean.Saver.Kick();
         Check("saver-plain-load-does-not-write", clean.Settled() && clean.Attempts == 0, $"attempts={clean.Attempts}");
+        Check("saver-plain-load-not-failing", !clean.Saver.ReadFailing);
     }
 }

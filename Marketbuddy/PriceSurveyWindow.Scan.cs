@@ -445,7 +445,11 @@ namespace Marketbuddy
             }
 
             if (survey.TourStatus.Length > 0)
+            {
                 ImGui.TextWrapped(survey.TourStatus);
+                if (survey.TourStatusPath is { } path)
+                    Tooltip(path);
+            }
         }
 
         /// <summary>

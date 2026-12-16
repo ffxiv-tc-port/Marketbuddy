@@ -59,6 +59,9 @@ namespace Marketbuddy.Common
         /// <summary>檔案讀完、也併進記憶體了沒。</summary>
         internal bool Loaded => loaded;
 
+        /// <summary>讀過而且失敗、還沒讀到（重讀照排）；畫面用它分辨「讀取中」與「讀不到」。</summary>
+        internal bool ReadFailing => !loaded && Volatile.Read(ref loadFailures) > 0;
+
         /// <summary>
         /// 第一次呼叫時在執行緒池上讀檔，之後是 no-op。讀不到就隔一段時間再讀（<see cref="CsvLoadRetry"/>）。
         /// </summary>

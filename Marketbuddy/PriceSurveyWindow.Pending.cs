@@ -101,6 +101,13 @@ namespace Marketbuddy
                 return;
 
             ImGui.Spacing();
+            if (PendingActions.ReadFailing)
+            {
+                ImGui.TextWrapped(DrawText.Loc(PriceSurvey.RetryingUnreadable, PendingActions.FileName));
+                Tooltip(PendingActions.FilePath);
+                return;
+            }
+
             ImGui.TextWrapped(PendingActions.Loaded
                 ? "Nothing is waiting for you right now.".Loc()
                 : "Reading the list file...".Loc());

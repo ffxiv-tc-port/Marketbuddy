@@ -107,6 +107,9 @@ namespace Marketbuddy
         /// <summary>檔案讀完了沒（UI 用來分辨「沒有紀錄」與「還沒讀」）。</summary>
         internal static bool Loaded => Saver.Loaded;
 
+        /// <inheritdoc cref="CsvRevisionSaver{TSnapshot}.ReadFailing"/>
+        internal static bool ReadFailing => Saver.ReadFailing;
+
         /// <summary>
         /// 記錄檔的完整路徑。
         /// 🔴 只算一次：<c>PluginInterface.ConfigDirectory</c> 每次存取都會去檔案系統確認

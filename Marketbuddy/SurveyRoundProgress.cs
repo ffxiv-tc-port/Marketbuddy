@@ -32,12 +32,18 @@ namespace Marketbuddy
         internal SurveyRoundProgress(string directory, Action<string> log)
         {
             this.directory = directory;
+            FilePath = Path.Combine(directory, FileName);
             saver = new CsvRevisionSaver<string>(gate, ToCsvLocked,
                 text => CsvRewriteFile.Write(Path.Combine(this.directory, FileName), text), "世界進度檔", FileName, "",
                 (e, m) => log($"{m}（{e.GetType().Name}）"), log);
         }
 
         internal bool IsLoaded => saver.Loaded;
+
+        /// <inheritdoc cref="CsvRevisionSaver{TSnapshot}.ReadFailing"/>
+        internal bool ReadFailing => saver.ReadFailing;
+
+        internal string FilePath { get; }
 
         /// <summary>第一次呼叫時在執行緒池上讀檔；之後回同一個已完成的工作。</summary>
         internal Task BeginLoad() => saver.BeginLoad(() =>
