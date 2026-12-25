@@ -63,8 +63,12 @@ namespace Marketbuddy
 
             if (Interlocked.CompareExchange(ref building, 1, 0) != 0)
                 return;
-            Task.Run(() => Rebuild(shelfRevision, shelfLoaded, salesRevision));
+            StartRebuild(shelfRevision, shelfLoaded, salesRevision);
         }
+
+        // 閉包刻意不放在 Refresh：它每幀每格都被呼叫，捕獲區域變數的閉包會在方法入口就配置。
+        private static void StartRebuild(long shelfRevision, bool shelfLoaded, long salesRevision)
+            => Task.Run(() => Rebuild(shelfRevision, shelfLoaded, salesRevision));
 
         private static void Rebuild(long shelfRevision, bool shelfLoaded, long salesRevision)
         {

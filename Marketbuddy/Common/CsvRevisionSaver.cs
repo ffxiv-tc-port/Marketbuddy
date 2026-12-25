@@ -70,7 +70,10 @@ namespace Marketbuddy.Common
         internal Task BeginLoad(Func<Action> read)
             => Interlocked.CompareExchange(ref loadStarted, 1, 0) != 0
                 ? Task.CompletedTask
-                : Task.Run(() => LoadCore(read));
+                : StartLoad(read);
+
+        // 閉包刻意不放在 BeginLoad：它每幀被呼叫，捕獲參數的閉包會在方法入口就配置。
+        private Task StartLoad(Func<Action> read) => Task.Run(() => LoadCore(read));
 
         private void LoadCore(Func<Action> read)
         {

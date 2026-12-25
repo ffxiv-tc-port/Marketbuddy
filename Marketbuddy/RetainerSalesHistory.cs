@@ -302,9 +302,12 @@ namespace Marketbuddy
             var readFile = neverBuilt || now - lastFileReadAt >= FileRefreshEvery;
             lastRebuildAt = now;
 
-            var known = fileRows;
-            job = Task.Run(() => BuildJob(known, readFile, revision));
+            job = StartJob(fileRows, readFile, revision);
         }
+
+        // 閉包刻意不放在 Pump：出售品視窗開著時每幀呼叫，捕獲區域變數的閉包會在方法入口就配置。
+        private static Task<JobResult> StartJob(List<RetainerSaleRow> known, bool readFile, long revision)
+            => Task.Run(() => BuildJob(known, readFile, revision));
 
         /// <summary>🔴 執行緒池上跑：讀檔（必要時）＋折進本工作階段的列＋彙總。</summary>
         private static JobResult BuildJob(List<RetainerSaleRow> knownFileRows, bool readFile, long revision)

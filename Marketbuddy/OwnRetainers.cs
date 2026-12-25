@@ -38,7 +38,9 @@ namespace Marketbuddy
 
             if ((DateTime.UtcNow - othersBuiltUtc).TotalSeconds >= RefreshSeconds)
                 Rebuild();
-            target.UnionWith(others);
+            // 不用 UnionWith：它收 IEnumerable，每幀把列舉器裝箱一次。
+            foreach (var id in others)
+                target.Add(id);
         }
 
         /// <summary>把目前角色的僱員加進 <paramref name="target"/>（不清空）。</summary>

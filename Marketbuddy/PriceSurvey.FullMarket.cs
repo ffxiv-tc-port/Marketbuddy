@@ -367,15 +367,18 @@ namespace Marketbuddy
             Link.EnsureObservationsLoaded();
             if (fullItemsTask is not { IsCompletedSuccessfully: true } || !Link.ObservationsLoaded || !TravelTargetsAreFresh())
                 return;
-            var job = FullPlanJob(FullCandidateWorlds());
-            fullPreviewTask = Task.Run(() =>
+            fullPreviewTask = StartFullPreview(FullPlanJob(FullCandidateWorlds()));
+        }
+
+        // 閉包刻意不放在 KickFullPreview：看得到全市場那一段時每幀呼叫，捕獲區域變數的閉包會在方法入口就配置。
+        private static Task<int> StartFullPreview(Func<Dictionary<uint, WorldPlan>> job)
+            => Task.Run(() =>
             {
                 var total = 0;
                 foreach (var plan in job().Values)
                     total += plan.Queue.Count;
                 return total;
             });
-        }
 
         private long fullPreviewWantedTicks;
 

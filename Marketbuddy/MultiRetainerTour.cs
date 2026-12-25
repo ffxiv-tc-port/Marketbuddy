@@ -928,6 +928,10 @@ namespace Marketbuddy
             return TickTaskResult.Done;
         }
 
+        // 閉包刻意不放在 TickReplenish：補上架期間它每幀被呼叫，捕獲參數的閉包會在方法入口就配置。
+        private static void DropRecentlyDelisted(List<BatchLister.Pick> picks, ulong retainerId)
+            => picks.RemoveAll(p => RetainerDelistLedger.HasRecent(retainerId, p.Slot.Key.ItemId, p.Slot.Key.Hq));
+
         /// <summary>
         /// 補上架這名僱員：只補使用者替他勾過、現在在他物品欄裡的道具，扣掉這一趟重掛剛下架回來的。
         /// 市場滿了、沒有候選、物品欄視窗沒開、選單沒有「到市場出售」＝換下一名；其餘停下的原因整趟停。
@@ -948,7 +952,7 @@ namespace Marketbuddy
 
                 var exclude = new HashSet<VendorSellKey>(repriceEngine.DelistedThisBatch);
                 var picks = lister.ReplenishPicksFor(target.RetainerId, exclude);
-                picks.RemoveAll(p => RetainerDelistLedger.HasRecent(target.RetainerId, p.Slot.Key.ItemId, p.Slot.Key.Hq));
+                DropRecentlyDelisted(picks, target.RetainerId);
                 if (picks.Count == 0 || !lister.Start(picks, BatchListSource.RetainerBags, forTour: true))
                 {
                     Log.Information($"[BatchList] 全僱員補上架：{target.Name} 沒有可補的道具（或沒有開始），換下一名");
