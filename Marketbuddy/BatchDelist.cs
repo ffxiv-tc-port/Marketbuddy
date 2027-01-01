@@ -331,8 +331,13 @@ namespace Marketbuddy
                 return;
 
             var listed = CountListedSlots(inventoryManager, 0);
+            var onMannequin = CountMannequinSlots(inventoryManager);
+            if (onMannequin > 0)
+                ChatGui.Print("[Marketbuddy] ?? item(s) on a mannequin left alone.".Loc(onMannequin));
             if (listed == 0)
             {
+                if (onMannequin > 0)
+                    return;
                 ChatGui.PrintError("[Marketbuddy] Cannot start: ??".Loc("this retainer has nothing listed".Loc()));
                 return;
             }
@@ -735,7 +740,7 @@ namespace Marketbuddy
                 var slot = inventoryManager->GetInventorySlot(InventoryType.RetainerMarket, i);
                 if (slot == null || slot->ItemId == 0)
                     continue;
-                if (excludedItems.Contains(slot->ItemId))
+                if (excludedItems.Contains(slot->ItemId) || RetainerMarketPrice.IsOnMannequin(inventoryManager, i))
                     continue;
                 if (!PassesPriceFilter(inventoryManager, i, aboveUnitPrice))
                     continue;
@@ -746,8 +751,21 @@ namespace Marketbuddy
             return null;
         }
 
+        private static int CountMannequinSlots(InventoryManager* inventoryManager)
+        {
+            var count = 0;
+            for (var i = 0; i < MaxMarketSlots; i++)
+            {
+                var slot = inventoryManager->GetInventorySlot(InventoryType.RetainerMarket, i);
+                if (slot != null && slot->ItemId != 0 && RetainerMarketPrice.IsOnMannequin(inventoryManager, i))
+                    count++;
+            }
+
+            return count;
+        }
+
         /// <summary>
-        /// 市場容器裡有幾件掛單。<paramref name="aboveUnitPrice"/> 傳 0 = 全部都數，
+        /// 市場容器裡有幾件掛單（服裝模特上的不算，這個引擎不碰它們）。<paramref name="aboveUnitPrice"/> 傳 0 = 全部都數，
         /// 傳 &gt;0 則只數單價高於它的。
         /// </summary>
         private static int CountListedSlots(InventoryManager* inventoryManager, int aboveUnitPrice)
@@ -761,7 +779,8 @@ namespace Marketbuddy
             for (var i = 0; i < slotCount; i++)
             {
                 var slot = inventoryManager->GetInventorySlot(InventoryType.RetainerMarket, i);
-                if (slot != null && slot->ItemId != 0 && PassesPriceFilter(inventoryManager, i, aboveUnitPrice))
+                if (slot != null && slot->ItemId != 0 && !RetainerMarketPrice.IsOnMannequin(inventoryManager, i)
+                    && PassesPriceFilter(inventoryManager, i, aboveUnitPrice))
                     count++;
             }
 

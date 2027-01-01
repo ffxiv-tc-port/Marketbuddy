@@ -99,7 +99,7 @@ namespace Marketbuddy
             for (var i = 0; i < slotCount; i++)
             {
                 var slot = inventoryManager->GetInventorySlot(InventoryType.RetainerMarket, i);
-                if (slot == null || slot->ItemId == 0)
+                if (slot == null || slot->ItemId == 0 || RetainerMarketPrice.IsOnMannequin(inventoryManager, i))
                     continue;
                 var hq = (slot->Flags & InventoryItem.ItemFlags.HighQuality) != 0;
                 builder.Add(slot->ItemId, hq,
@@ -327,7 +327,7 @@ namespace Marketbuddy
             for (var i = 0; i < slotCount; i++)
             {
                 var slot = inventoryManager->GetInventorySlot(InventoryType.RetainerMarket, i);
-                if (slot == null || slot->ItemId == 0)
+                if (slot == null || slot->ItemId == 0 || RetainerMarketPrice.IsOnMannequin(inventoryManager, i))
                     continue;
                 var hq = (slot->Flags & InventoryItem.ItemFlags.HighQuality) != 0;
                 result.Add(new PriceSurveyPlacement(slot->ItemId, hq, retainerId, (short)i,

@@ -482,11 +482,18 @@ namespace Marketbuddy
             var jobs = new List<SlotJob>();
             var retainerId = ActiveRetainerId();
             var stableSkipped = 0;
+            var mannequinSkipped = 0;
             for (var i = 0; i < container->Size; i++)
             {
                 var slot = inventoryManager->GetInventorySlot(InventoryType.RetainerMarket, i);
                 if (slot == null || slot->ItemId == 0)
                     continue;
+                if (RetainerMarketPrice.IsOnMannequin(inventoryManager, slot->Slot))
+                {
+                    mannequinSkipped++;
+                    continue;
+                }
+
                 if (skipStableRuns > 0 && retainerId != 0
                     && RetainerMarketPrice.TryGet(inventoryManager, slot->Slot, out var listed) && listed <= uint.MaxValue
                     && StableListingLedger.ShouldSkip(StableKey(retainerId, slot), (uint)listed, skipStableRuns))
@@ -504,8 +511,13 @@ namespace Marketbuddy
             if (stableSkipped > 0)
                 Log.Information($"[Marketbuddy] 多角色重掛：這位僱員 {stableSkipped} 格久未變動，這一輪不查價（排進 {jobs.Count} 格）。");
 
+            if (mannequinSkipped > 0)
+                ChatGui.Print("[Marketbuddy] ?? item(s) on a mannequin left alone.".Loc(mannequinSkipped));
+
             if (jobs.Count == 0)
             {
+                if (mannequinSkipped > 0 && stableSkipped == 0)
+                    return;
                 if (stableSkipped > 0)
                     ChatGui.Print("[Marketbuddy] ??: all ?? listing(s) have not needed a new price for a while, none checked this round"
                         .Loc(retainerName, stableSkipped));
@@ -572,6 +584,12 @@ namespace Marketbuddy
                 LastStartRefusalReason = slot == null
                     ? $"market slot {slotIndex} unavailable"
                     : $"market slot {slotIndex} is empty";
+                return false;
+            }
+
+            if (RetainerMarketPrice.IsOnMannequin(inventoryManager, slotIndex))
+            {
+                LastStartRefusalReason = "this item is on a mannequin".Loc();
                 return false;
             }
 

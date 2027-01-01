@@ -1,3 +1,4 @@
+using System;
 using System.Runtime.CompilerServices;
 using FFXIVClientStructs.FFXIV.Client.Game;
 using static Marketbuddy.Common.Dalamud;
@@ -35,6 +36,40 @@ namespace Marketbuddy
                 return false;
             inventoryManager->SetRetainerMarketPrice((short)slot, price);
             return true;
+        }
+
+        /// <summary>
+        /// 「這一格是不是服裝模特出售」的遊戲函式：陣列每格一位元組，緊接在單價陣列後面、與單價同一筆封包寫入。
+        /// 0＝一般掛單，1＝服裝模特出售，2＝服裝模特展示（不賣）。遊戲只在 0 時給「修改價格」。
+        /// </summary>
+        private const string MannequinStateSig = "66 83 FA 14 7C 03 32 C0 C3 48 0F BF C2 80 BC 08 ?? ?? ?? ?? 01 0F 94 C0 C3";
+
+        /// <summary>上面那條特徵碼裡位移欄位的位置。</summary>
+        private const int MannequinStateDispAt = 16;
+
+        /// <summary>-1＝找不到（判斷停用，每一格都當一般掛單）。</summary>
+        private static readonly Lazy<int> MannequinStateOffset = new(ResolveMannequinStateOffset);
+
+        /// <summary>這一格放在服裝模特上（出售或展示）⇒ 遊戲介面不給改價，要到模特旁邊才能改。</summary>
+        public static bool IsOnMannequin(InventoryManager* inventoryManager, int slot)
+        {
+            if (inventoryManager == null || !IsValidSlot(slot))
+                return false;
+            var offset = MannequinStateOffset.Value;
+            return offset > 0 && *((byte*)inventoryManager + offset + slot) is 1 or 2;
+        }
+
+        private static int ResolveMannequinStateOffset()
+        {
+            if (SigScanner.TryScanText(MannequinStateSig, out var address))
+            {
+                var offset = *(int*)(address + MannequinStateDispAt);
+                if (offset > 0 && offset + SlotCount <= sizeof(InventoryManager))
+                    return offset;
+            }
+
+            Log.Information("[Marketbuddy] 找不到服裝模特狀態的位置：重掛與下架分不出服裝模特上的道具");
+            return -1;
         }
 
         /// <summary>格號合法回 true；不合法寫一行 Information 並回 false。</summary>

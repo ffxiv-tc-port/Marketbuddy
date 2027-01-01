@@ -106,6 +106,9 @@ namespace Marketbuddy
             /// </summary>
             public bool RelistKeep { get; init; }
 
+            /// <summary>放在服裝模特上 ⇒ 重掛與下架都不碰這一格。</summary>
+            public bool OnMannequin { get; init; }
+
             /// <summary>本世界目前的最低掛售價；<b>null＝查不到，不是 0</b>。</summary>
             public MarketPricePoint? MinWorld { get; init; }
 
@@ -616,6 +619,7 @@ namespace Marketbuddy
                     RelistAtUtc = relistAtUtc,
                     RelistHeld = relistHeld,
                     RelistKeep = relistKeep,
+                    OnMannequin = RetainerMarketPrice.IsOnMannequin(inventoryManager, i),
                     MinWorld = minWorld,
                     MinDc = minDc,
                     Age = conf.LiveSellListMarketColumns
@@ -1163,6 +1167,13 @@ namespace Marketbuddy
         /// </summary>
         private static void DrawRelistCell(in Row row)
         {
+            if (row.OnMannequin)
+            {
+                Grey("Mannequin".Loc());
+                Tooltip("This item is on a mannequin. Relisting and delisting leave it alone; its price can only be changed at the mannequin.".Loc());
+                return;
+            }
+
             if (row.RelistKeep)
             {
                 if (row.RelistPrice > 0)
